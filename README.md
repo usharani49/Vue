@@ -26808,7 +26808,6 @@ Try solving these four tasks using the `Employee` interface before checking the 
 3. Given `type AccessLevel = "read" | "write" | "delete" | "admin"`, create a type `StandardAccess` that removes `"delete"` and `"admin"`.
 4. Create a dictionary type `EmployeeDirectory` that maps an employee's numeric `id` (`number`) to an `Employee` object.
 
----
 
 ### **Solutions**
 
@@ -26826,4 +26825,3 @@ type StandardAccess = Exclude<AccessLevel, "delete" | "admin">;
 // 4. Record mapping number keys to Employee values
 type EmployeeDirectory = Record<number, Employee>;
 
-```
