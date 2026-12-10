@@ -26797,7 +26797,7 @@ It uses a **mapped type** that iterates over every key in `T` using `keyof T` an
 type MyPartial<T> = {
     [P in keyof T]?: T[P];
 };
-
+```
 
 ## **Exercises**
 
@@ -26824,4 +26824,4 @@ type StandardAccess = Exclude<AccessLevel, "delete" | "admin">;
 
 // 4. Record mapping number keys to Employee values
 type EmployeeDirectory = Record<number, Employee>;
-
+```
