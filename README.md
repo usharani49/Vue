@@ -6579,7 +6579,7 @@ It gives Vue a stable identity for each rendered item. This helps Vue track addi
 
 It is a compiler syntax that simplifies the Composition API inside Single File Components. Imported components and top-level declarations are directly available in the template.
 
-## **Day 9 practice tasks**
+## **Practice tasks**
 
 Use your existing Employee Management System.
 
@@ -19152,7 +19152,7 @@ Explanation:
 
 Important: This is a frontend demonstration. A stored token does not prove that a user is authenticated. Real applications must validate authentication with the backend. Backend APIs must enforce authorization independently.
 
-## **Day 18 interview answers**
+## **Interview answers**
 
 ### **What are nested routes?**
 
@@ -27988,7 +27988,7 @@ Exclude
 
 Extract
 
-## **Day 28: Final coding assessment**
+## **Final coding assessment**
 
 **Question 1. An employee update API accepts only the properties the user changes. The ID must not be changed.**
 
@@ -32221,7 +32221,7 @@ Because `never` represents a type with no possible values. Adding it to a union 
 
 It extracts the resolved value type from a Promise, including nested Promises.
 
-## **Day 31 exercises**
+## **Exercises**
 
 Try these seven exercises. They cover the concepts from today's lesson.
 
@@ -37604,7 +37604,7 @@ It reuses previous build information to reduce unnecessary work during subsequen
 
 Not necessarily. It depends on the build configuration. Use `vue-tsc --noEmit` to perform Vue and TypeScript type checking.
 
-## **Day 35 exercises**
+## **Exercises**
 
 **Compiler behavior**
 
@@ -59447,7 +59447,7 @@ function updateSalary() {
 
 Vue handles the rendering updates.
 
-## **Day 49 exercises**
+## **Exercises**
 
 Complete these before moving to Day 50.
 
@@ -61106,8 +61106,6 @@ No, it waits for Vue's DOM update flush.
 Browser painting is a separate process.
 
 **Final answer key: 1-A, 2-B, 3-C, 4-C, 5-B.**
-
-Day 50 completed
 
 ## **Revision checklist**
 
@@ -66696,7 +66694,7 @@ Explain:
 
 Connect your answers to your Employee Management System.
 
-## **Day 56 assessment**
+## **Assessment**
 
 **1. Where does Client-Side Rendering primarily happen?**
 
@@ -67104,7 +67102,7 @@ Nuxt is a Vue framework that simplifies these approaches. It provides file-based
 
 For an Employee Management System, I would consider SSR for public careers pages where search engine visibility matters. For internal dashboards, CSR might be sufficient depending on the application's requirements."
 
-## **Day 56 assessment answers**
+## **Assessment answers**
 
 **Answer key**
 
@@ -77685,3 +77683,16179 @@ All 5 answers verified
 | 3        | C. The submitted version conflicts with the current resource version | Prevents stale updates.                  |
 | 4        | A. Consistent convergence of concurrent replicas                     | Main CRDT purpose.                       |
 | 5        | D. On the backend for each protected operation                       | Frontend checks do not provide security. |
+
+# **Real-Time Data Synchronization and Offline-First Applications in Vue 3**
+
+Today, you will learn how to keep application data consistent when users lose internet connectivity, reconnect, or make changes from multiple devices.
+
+This builds on your previous lessons about WebSockets, browser storage, HTTP caching, optimistic updates, and conflict detection.
+
+## **Learning goals**
+
+- Understand online and offline application behavior.
+- Understand offline-first architecture.
+- Queue changes when the network is unavailable.
+- Synchronize queued changes after reconnection.
+- Handle failed synchronization.
+- Prevent duplicate API operations.
+- Resolve synchronization conflicts.
+- Implement a Vue 3 synchronization composable.
+- Understand background synchronization.
+
+## **What is offline-first architecture?**
+
+An offline-first application continues to provide useful functionality even when the internet connection is unavailable.
+
+Example:
+
+An HR manager opens the Employee Management System.
+
+The manager changes an employee's department while offline.
+
+Instead of losing the change, the application:
+
+1. Saves the change locally.
+2. Marks it as pending synchronization.
+3. Waits for connectivity.
+4. Sends the change to the backend.
+5. Updates its status after server confirmation.
+
+**Employee update synchronization**
+
+1. **User changes employee department**
+
+   Saved locally
+2. **Internet connection unavailable**
+
+   Pending sync
+3. **Internet connection restored**
+
+   Syncing
+4. **Backend confirms update**
+
+   Synced
+
+## **Online status is not proof of backend availability**
+
+JavaScript provides:
+
+```
+navigator.onLine
+```
+
+It returns a boolean.
+
+- `true`: The browser believes it has a network connection.
+- `false`: The browser believes it has no network connection.
+
+However, `navigator.onLine === true` does not guarantee your backend is reachable.
+
+For example:
+
+- Wi-Fi is connected, but the router has no internet.
+- Internet works, but your API server is down.
+- Your API server is reachable, but a request times out.
+
+Always handle actual API failures.
+
+## **Detect connectivity changes in Vue**
+
+```
+<script setup lang="ts">
+import {
+  ref,
+  onMounted,
+  onBeforeUnmount
+} from 'vue'
+
+const isOnline = ref(navigator.onLine)
+
+function handleOnline() {
+  isOnline.value = true
+}
+
+function handleOffline() {
+  isOnline.value = false
+}
+
+onMounted(() => {
+  window.addEventListener('online', handleOnline)
+  window.addEventListener('offline', handleOffline)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('online', handleOnline)
+  window.removeEventListener('offline', handleOffline)
+})
+</script>
+
+<template>
+  <p v-if="isOnline">
+    Internet connection detected.
+  </p>
+
+  <p v-else>
+    You are offline. Changes will be saved locally.
+  </p>
+</template>
+```
+
+This detects browser connectivity changes. It does not verify that your backend is available.
+
+## **Understand an offline operation queue**
+
+An operation queue stores changes that have not yet reached the backend.
+
+Example:
+
+A user performs three operations while offline:
+
+```
+const pendingOperations = [
+  {
+    id: 'op-101',
+    type: 'UPDATE_EMPLOYEE',
+    employeeId: 101,
+    changes: {
+      department: 'HR'
+    }
+  },
+  {
+    id: 'op-102',
+    type: 'UPDATE_EMPLOYEE',
+    employeeId: 102,
+    changes: {
+      department: 'Finance'
+    }
+  },
+  {
+    id: 'op-103',
+    type: 'UPDATE_EMPLOYEE',
+    employeeId: 103,
+    changes: {
+      department: 'IT'
+    }
+  }
+]
+```
+
+When connectivity returns, the application sends the operations to the backend.
+
+Each operation needs a unique ID.
+
+Why?
+
+Because the client might send an operation, lose the response, and retry it.
+
+Without duplicate protection, the backend might process the same operation twice.
+
+## **Use an operation status**
+
+Define a TypeScript interface:
+
+```
+type SyncStatus =
+  | 'pending'
+  | 'syncing'
+  | 'synced'
+  | 'failed'
+  | 'conflict'
+
+interface PendingOperation {
+  id: string
+  type: 'UPDATE_EMPLOYEE'
+  employeeId: number
+  changes: {
+    department?: string
+  }
+  expectedVersion: number
+  status: SyncStatus
+  createdAt: number
+}
+```
+
+Explanation:
+
+| Status   | Meaning                           |
+| -------- | --------------------------------- |
+| pending  | Waiting to synchronize            |
+| syncing  | Request is in progress            |
+| synced   | Backend confirmed success         |
+| failed   | Synchronization failed            |
+| conflict | Backend detected conflicting data |
+
+A failed operation is not necessarily a permanent failure. It might be retried after the underlying problem is fixed.
+
+## **Store pending operations locally**
+
+For small examples, you might use localStorage.
+
+```
+function savePendingOperations(
+  operations: PendingOperation[]
+) {
+  localStorage.setItem(
+    'pendingOperations',
+    JSON.stringify(operations)
+  )
+}
+
+function loadPendingOperations(): PendingOperation[] {
+  const stored = localStorage.getItem(
+    'pendingOperations'
+  )
+
+  if (!stored) {
+    return []
+  }
+
+  try {
+    return JSON.parse(stored) as PendingOperation[]
+  } catch {
+    return []
+  }
+}
+```
+
+Important:
+
+The TypeScript assertion does not validate stored data.
+
+Production applications should validate data at runtime and consider IndexedDB for a durable, larger operation queue.
+
+Do not store sensitive employee information unnecessarily in browser storage.
+
+## **Create an offline operation**
+
+```
+function createEmployeeUpdate(
+  employeeId: number,
+  department: string,
+  version: number
+): PendingOperation {
+  return {
+    id: crypto.randomUUID(),
+    type: 'UPDATE_EMPLOYEE',
+    employeeId,
+    changes: {
+      department
+    },
+    expectedVersion: version,
+    status: 'pending',
+    createdAt: Date.now()
+  }
+}
+```
+
+The `crypto.randomUUID()` method generates a unique operation ID in supported secure contexts.
+
+Example:
+
+```
+const operation = createEmployeeUpdate(
+  101,
+  'HR',
+  5
+)
+
+const operations = loadPendingOperations()
+
+operations.push(operation)
+
+savePendingOperations(operations)
+```
+
+The change is now stored locally.
+
+It has not yet been confirmed by the backend.
+
+## **Synchronize pending operations**
+
+When the connection returns, the application processes pending operations.
+
+```
+import axios from 'axios'
+
+async function syncOperation(
+  operation: PendingOperation
+) {
+  operation.status = 'syncing'
+
+  try {
+    await axios.patch(
+      `/api/employees/${operation.employeeId}`,
+      {
+        ...operation.changes,
+        expectedVersion: operation.expectedVersion
+      },
+      {
+        headers: {
+          'Idempotency-Key': operation.id
+        }
+      }
+    )
+
+    operation.status = 'synced'
+  } catch (error) {
+    if (
+      axios.isAxiosError(error) &&
+      error.response?.status === 409
+    ) {
+      operation.status = 'conflict'
+    } else {
+      operation.status = 'failed'
+    }
+  }
+}
+```
+
+The `Idempotency-Key` header is an application-level convention. Your backend must implement idempotency handling. Sending the header alone does not prevent duplicate operations.
+
+The backend should store processed operation IDs and return the original result when it receives a duplicate.
+
+## **Process the queue**
+
+```
+async function syncPendingOperations() {
+  const operations = loadPendingOperations()
+
+  for (const operation of operations) {
+    if (operation.status !== 'pending') {
+      continue
+    }
+
+    await syncOperation(operation)
+
+    savePendingOperations(operations)
+  }
+}
+```
+
+This example processes operations sequentially.
+
+Why sequentially?
+
+- It preserves the order of operations.
+- It avoids sending multiple updates to the same employee simultaneously.
+- It makes failure handling easier.
+
+For unrelated operations, controlled parallel synchronization might improve performance. You must still preserve ordering where operations depend on each other.
+
+A production queue should also persist the `syncing` status before sending, recover operations left in that state after a browser crash, and apply retry policies.
+
+## **Automatically synchronize when the browser comes online**
+
+```
+import {
+  onMounted,
+  onBeforeUnmount
+} from 'vue'
+
+function handleOnline() {
+  void syncPendingOperations()
+}
+
+onMounted(() => {
+  window.addEventListener('online', handleOnline)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('online', handleOnline)
+})
+```
+
+You should also trigger synchronization when the application starts.
+
+The online event might have occurred before the component mounted.
+
+```
+onMounted(() => {
+  window.addEventListener('online', handleOnline)
+
+  if (navigator.onLine) {
+    void syncPendingOperations()
+  }
+})
+```
+
+Prevent multiple simultaneous sync runs with a shared lock or queue manager.
+
+## **Understand synchronization conflicts**
+
+Suppose:
+
+- The local employee version is 5.
+- Another manager updates the employee to version 6.
+- Your offline update still expects version 5.
+- You reconnect and send your operation.
+
+The backend responds with:
+
+```
+409 Conflict
+```
+
+Do not automatically overwrite the newer server record.
+
+Instead:
+
+1. Fetch the latest employee data.
+2. Preserve the user's pending changes.
+3. Compare local and server changes.
+4. Ask the user to resolve the conflict when needed.
+5. Submit a new operation using the latest version.
+
+This is especially important for salary, role, department, and approval information.
+
+## **Background Sync API**
+
+The Background Sync API allows a service worker to request synchronization when connectivity returns.
+
+Conceptually:
+
+```
+const registration =
+  await navigator.serviceWorker.ready
+
+if ('sync' in registration) {
+  await registration.sync.register(
+    'employee-updates'
+  )
+}
+```
+
+The service worker handles the event:
+
+```
+self.addEventListener('sync', event => {
+  if (event.tag === 'employee-updates') {
+    event.waitUntil(syncPendingOperations())
+  }
+})
+```
+
+These are conceptual snippets. A real implementation must place the synchronization function inside the service worker, use storage accessible to it, and account for browser support.
+
+Important limitations:
+
+- Background Sync support varies by browser.
+- The browser controls when the event runs.
+- It does not guarantee immediate synchronization.
+- You still need foreground synchronization as a fallback.
+
+
+## **Real-world architecture**
+
+**Vue 3 application**
+
+UI and local reactive state
+
+**IndexedDB**
+
+Offline data and pending operation queue
+
+**Synchronization manager**
+
+Retries, ordering, deduplication, conflict handling
+
+**Backend API**
+
+Authentication, validation, authorization, persistence
+
+## **Workplace ticket**
+
+Employee Management System
+
+Ticket: SYNC-117, Support offline employee updates.
+
+Requirements:
+
+- Allow users to view previously loaded employee records offline.
+- Save permitted employee edits locally.
+- Show pending synchronization status.
+- Synchronize pending operations after connectivity returns.
+- Prevent duplicate processing.
+- Handle failed requests.
+- Detect version conflicts.
+- Preserve unsynchronized changes.
+- Show the latest server-confirmed employee data.
+- Support manual retry.
+
+Expected result: Users retain permitted changes during temporary network failures and synchronize them safely after reconnecting.
+
+## **Practical exercises**
+
+### **Exercise A: Connectivity**
+
+Explain the difference between:
+
+- `navigator.onLine`.
+- The browser's `online` event.
+- A successful API health-check request.
+
+### **Exercise B: Operation queue**
+
+Create a TypeScript interface for a pending employee update with:
+
+- Unique operation ID.
+- Employee ID.
+- Department change.
+- Expected version.
+- Synchronization status.
+
+### **Exercise C: Local persistence**
+
+Write two functions:
+
+- Save pending operations to localStorage.
+- Load pending operations from localStorage.
+
+Include error handling.
+
+### **Exercise D: Synchronization**
+
+Write an asynchronous function that:
+
+- Reads pending operations.
+- Processes them sequentially.
+- Marks each operation as syncing.
+- Marks successful operations as synced.
+- Marks HTTP 409 responses as conflict.
+- Marks other failures as failed.
+
+### **Exercise E: Duplicate protection**
+
+Explain this situation:
+
+The frontend sends an employee update. The backend processes it successfully, but the response never reaches the browser. The frontend retries the same request.
+
+How would you prevent duplicate processing?
+
+### **Exercise F: Conflict resolution**
+
+The local employee record has version 5.
+
+The backend record has version 7.
+
+Explain how the frontend should handle the pending local update.
+
+### **Exercise G: Background synchronization**
+
+Explain:
+
+- What Background Sync does.
+- Why it uses a service worker.
+- Why it does not guarantee immediate synchronization.
+- Why foreground synchronization is still necessary.
+
+### **Exercise H: Interview question**
+
+Explain how you would implement offline-first functionality in a Vue 3 Employee Management System.
+
+Include local persistence, operation queues, synchronization, retry handling, duplicate protection, and conflict resolution.
+
+## **Knowledge assessment**
+
+**1. What does navigator.onLine indicate?**
+
+The backend API is healthy
+
+The browser's network connectivity status
+
+The database is available
+
+All pending operations are synchronized
+
+**2. Why does each queued operation need a unique ID?**
+
+To change the employee's primary key
+
+To replace authentication
+
+To support duplicate detection and idempotency
+
+To increase network speed
+
+**3. What should happen when an offline update receives HTTP 409?**
+
+Overwrite the server data immediately
+
+Delete all local changes
+
+Treat the update as successful
+
+Fetch the latest record and resolve the conflict
+
+**4. Which browser storage is better suited to a substantial structured offline queue?**
+
+IndexedDB
+
+A CSS variable
+
+The URL fragment
+
+The document title
+
+**5. What is an important limitation of Background Sync?**
+
+It only works inside Vue templates
+
+It guarantees immediate execution
+
+The browser controls when synchronization runs
+
+It replaces backend validation
+
+# **All Exercise Answers**
+
+Here are the complete solutions for Exercises A-H and all five assessment questions.
+
+## **Exercise A: Connectivity**
+
+There are three different concepts.
+
+| Concept                     | Meaning                                                             |
+| --------------------------- | ------------------------------------------------------------------- |
+| `navigator.onLine`          | Indicates whether the browser believes it has network connectivity. |
+| `online` event              | Fires when the browser detects a transition to an online state.     |
+| Successful API health check | Confirms that a specific backend endpoint responded successfully.   |
+
+Example:
+
+```
+if (navigator.onLine) {
+  console.log('Browser reports online')
+}
+```
+
+Listen for connectivity changes:
+
+```
+window.addEventListener('online', () => {
+  console.log('Connection restored')
+})
+
+window.addEventListener('offline', () => {
+  console.log('Connection lost')
+})
+```
+
+Check the backend:
+
+```
+async function checkBackend() {
+  try {
+    const response = await fetch('/api/health')
+
+    return response.ok
+  } catch {
+    return false
+  }
+}
+```
+
+Remember:
+
+`navigator.onLine === true` does not mean your backend is working.
+
+A health-check endpoint provides stronger evidence about backend availability, although it does not guarantee that every API operation will succeed.
+
+## **Exercise B: Operation queue**
+
+TypeScript interface:
+
+```
+type SyncStatus =
+  | 'pending'
+  | 'syncing'
+  | 'synced'
+  | 'failed'
+  | 'conflict'
+
+interface PendingEmployeeUpdate {
+  id: string
+  employeeId: number
+
+  changes: {
+    department: string
+  }
+
+  expectedVersion: number
+  status: SyncStatus
+  createdAt: number
+}
+```
+
+Example object:
+
+```
+const operation: PendingEmployeeUpdate = {
+  id: crypto.randomUUID(),
+  employeeId: 101,
+
+  changes: {
+    department: 'HR'
+  },
+
+  expectedVersion: 5,
+  status: 'pending',
+  createdAt: Date.now()
+}
+```
+
+Explanation:
+
+- `id`: Unique operation identifier.
+- `employeeId`: Identifies the employee.
+- `changes`: Contains the requested update.
+- `expectedVersion`: Prevents stale updates.
+- `status`: Tracks synchronization progress.
+- `createdAt`: Records when the operation was created.
+
+The operation ID should remain unchanged during retries.
+
+## **Exercise C: Local persistence**
+
+### **Save pending operations**
+
+```
+function savePendingOperations(
+  operations: PendingEmployeeUpdate[]
+): boolean {
+  try {
+    localStorage.setItem(
+      'pendingOperations',
+      JSON.stringify(operations)
+    )
+
+    return true
+  } catch (error) {
+    console.error('Unable to save operations', error)
+
+    return false
+  }
+}
+```
+
+### **Load pending operations**
+
+```
+function loadPendingOperations():
+  PendingEmployeeUpdate[] {
+  try {
+    const stored = localStorage.getItem(
+      'pendingOperations'
+    )
+
+    if (!stored) {
+      return []
+    }
+
+    const parsed: unknown = JSON.parse(stored)
+
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+
+    return parsed as PendingEmployeeUpdate[]
+  } catch (error) {
+    console.error('Unable to load operations', error)
+
+    return []
+  }
+}
+```
+
+Important TypeScript concept:
+
+```
+const parsed: unknown = JSON.parse(stored)
+```
+
+`unknown` forces you to validate the value before treating it as a particular type.
+
+The array check above is only a basic validation. A production implementation should validate every object's fields, types, status values, and allowed operation types using a runtime schema such as Zod.
+
+Also, localStorage has limited capacity and synchronous access. IndexedDB is more suitable for substantial offline queues.
+
+## **Exercise D: Synchronization**
+
+First, define the synchronization function.
+
+```
+import axios from 'axios'
+
+async function syncOperation(
+  operation: PendingEmployeeUpdate
+) {
+  operation.status = 'syncing'
+
+  try {
+    await axios.patch(
+      `/api/employees/${operation.employeeId}`,
+      {
+        ...operation.changes,
+        expectedVersion: operation.expectedVersion
+      },
+      {
+        headers: {
+          'Idempotency-Key': operation.id
+        }
+      }
+    )
+
+    operation.status = 'synced'
+
+  } catch (error) {
+    if (
+      axios.isAxiosError(error) &&
+      error.response?.status === 409
+    ) {
+      operation.status = 'conflict'
+    } else {
+      operation.status = 'failed'
+    }
+  }
+}
+```
+
+Now process the queue:
+
+```
+async function syncPendingOperations() {
+  const operations = loadPendingOperations()
+
+  for (const operation of operations) {
+    if (operation.status !== 'pending') {
+      continue
+    }
+
+    operation.status = 'syncing'
+    savePendingOperations(operations)
+
+    await syncOperation(operation)
+
+    savePendingOperations(operations)
+  }
+}
+```
+
+Explanation:
+
+1. Load pending operations.
+2. Ignore operations that are not pending.
+3. Mark the current operation as syncing.
+4. Persist its status.
+5. Send the API request.
+6. Mark successful operations as synced.
+7. Mark HTTP 409 responses as conflicts.
+8. Mark other errors as failed.
+9. Save the updated queue.
+
+Production improvements:
+
+- Recover operations left in `syncing` after a browser crash.
+- Retry eligible failures using exponential backoff.
+- Prevent multiple synchronization processes from running together.
+- Keep operation IDs stable across retries.
+- Refresh local data after server confirmation.
+- Do not automatically retry permanent validation or authorization failures.
+
+## **Exercise E: Duplicate protection**
+
+Situation:
+
+1. The frontend sends an employee update.
+2. The backend processes it successfully.
+3. The response gets lost.
+4. The frontend assumes the request failed.
+5. The frontend sends the same update again.
+
+This creates a duplicate-processing risk.
+
+### **Solution: Idempotency keys**
+
+Generate a unique operation ID:
+
+```
+const operationId = crypto.randomUUID()
+```
+
+Send it with the request:
+
+```
+await axios.patch(
+  '/api/employees/101',
+  {
+    department: 'HR'
+  },
+  {
+    headers: {
+      'Idempotency-Key': operationId
+    }
+  }
+)
+```
+
+The backend must:
+
+- Store the operation ID.
+- Check whether it has already processed the operation.
+- Return the original result for duplicate submissions.
+- Avoid applying the same operation twice.
+
+Example:
+
+| Request       | Operation ID | Backend behavior         |
+| ------------- | ------------ | ------------------------ |
+| First request | OP-101       | Process update           |
+| Retry         | OP-101       | Return previous result   |
+| New update    | OP-102       | Process as new operation |
+
+Important distinction:
+
+An idempotency key is useful only when the backend implements and enforces it.
+
+The HTTP method alone does not guarantee that an operation is safe to repeat. For example, a repeated `PATCH` request might apply a change more than once if the operation is designed as an increment.
+
+## **Exercise F: Conflict resolution**
+
+Given:
+
+- Local employee version: 5.
+- Backend employee version: 7.
+- Local update is still pending.
+
+The frontend must not overwrite version 7 automatically.
+
+### **Correct approach**
+
+**Fetch the latest record.**
+
+```
+const response = await axios.get(
+  '/api/employees/101'
+)
+
+const latestEmployee = response.data
+```
+
+**Preserve the pending local change.**
+
+For example:
+
+```
+const localChanges = {
+  department: 'HR'
+}
+```
+
+**Compare local changes with server data.**
+
+Suppose the latest server record is:
+
+```
+const serverEmployee = {
+  id: 101,
+  name: 'Priya',
+  department: 'Finance',
+  designation: 'Manager',
+  version: 7
+}
+```
+
+The local user wants HR, while the server currently contains Finance.
+
+The application should display the conflict and let the user decide.
+
+Possible choices:
+
+- Keep the server's Finance value.
+- Apply the local HR value after reviewing the latest record.
+- Manually resolve the changes.
+
+After the user chooses to apply the local change, submit a new request using version 7.
+
+```
+await axios.patch('/api/employees/101', {
+  department: 'HR',
+  expectedVersion: 7
+})
+```
+
+The backend should check the version again because another update might happen before this request arrives.
+
+## **Exercise G: Background synchronization**
+
+### **What does Background Sync do?**
+
+Background Sync allows a service worker to request that pending work be processed when network connectivity becomes available.
+
+Example:
+
+A user submits an update while offline.
+
+The application stores the operation locally and registers a synchronization request.
+
+The browser later schedules the service worker to process it.
+
+### **Why does it use a service worker?**
+
+A service worker runs separately from the webpage.
+
+It can handle certain background events even when the application tab is not open.
+
+### **Why does it not guarantee immediate synchronization?**
+
+The browser controls when background synchronization runs.
+
+Execution depends on:
+
+- Browser support.
+- Network availability.
+- Browser scheduling policies.
+- Device and operating-system restrictions.
+
+Therefore, you must not promise users immediate background delivery.
+
+### **Why is foreground synchronization necessary?**
+
+Background Sync is not supported consistently across all browsers.
+
+The application should also synchronize:
+
+- When the application starts.
+- When the browser reports connectivity restoration.
+- When the user manually retries.
+- When the user returns to the application.
+
+Foreground synchronization provides a practical fallback.
+
+## **Exercise H: Interview question**
+
+Question: Explain how you would implement offline-first functionality in a Vue 3 Employee Management System.
+
+### **Interview-ready answer**
+
+I would implement offline-first functionality using Vue 3, Pinia, IndexedDB, and a synchronization manager.
+
+First, I would cache previously loaded employee records in IndexedDB so users can access them without an internet connection.
+
+When a user updates an employee while offline, I would save the requested operation in a local queue instead of losing the change.
+
+Each operation would contain a unique ID, employee ID, changed fields, expected record version, and synchronization status.
+
+I would display the pending synchronization status in the UI.
+
+When connectivity returns, the synchronization manager would process pending operations and send them to the backend.
+
+I would use idempotency keys to prevent duplicate processing if a request succeeds on the server but its response gets lost.
+
+For failed requests, I would implement retry handling with exponential backoff. For HTTP 409 conflicts, I would fetch the latest employee record, preserve the user's pending changes, and allow them to resolve the conflict.
+
+After successful synchronization, I would update the local data with the server-confirmed response.
+
+I would also support manual synchronization and handle browser connectivity changes.
+
+Finally, I would validate data on both frontend and backend, enforce authorization, and avoid storing sensitive employee information unnecessarily in browser storage.
+
+### **Follow-up interview questions**
+
+| Question                                           | Answer                                                                              |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Why IndexedDB?                                     | Asynchronous structured storage suitable for larger offline datasets.               |
+| Why an operation queue?                            | To retain changes until synchronization succeeds.                                   |
+| What is idempotency?                               | Repeating an operation produces the same intended result without duplicate effects. |
+| What is HTTP 409?                                  | A conflict with the current resource state.                                         |
+| What is exponential backoff?                       | Increasing the delay between retry attempts.                                        |
+| Does `navigator.onLine` guarantee internet access? | No.                                                                                 |
+| Why preserve pending changes?                      | To prevent losing the user's work during conflicts.                                 |
+| Does Background Sync guarantee execution?          | No. The browser schedules it.                                                       |
+
+## **Assessment answers**
+
+All 5 answers verified
+
+| Question | Correct answer                                      | Explanation                                                |
+| -------- | --------------------------------------------------- | ---------------------------------------------------------- |
+| 1        | B. The browser's network connectivity status        | `navigator.onLine` is a connectivity hint.                 |
+| 2        | C. To support duplicate detection and idempotency   | Unique IDs identify repeated operations.                   |
+| 3        | D. Fetch the latest record and resolve the conflict | HTTP 409 indicates conflicting resource versions.          |
+| 4        | A. IndexedDB                                        | Supports asynchronous structured storage and transactions. |
+| 5        | C. The browser controls when synchronization runs   | Background Sync does not promise immediate execution.      |
+
+# **Advanced Service Workers and Cache Strategies in Vue 3**
+
+Today, you will learn how service workers control network requests, manage offline resources, update cached files, and support reliable application behavior.
+
+You already studied PWA fundamentals, browser storage, HTTP caching, and offline synchronization. Today we will connect those concepts in a production-style implementation.
+
+## **Learning goals**
+
+- Understand service worker lifecycle.
+- Understand installation and activation.
+- Intercept network requests.
+- Implement Cache First, Network First, and Stale While Revalidate.
+- Manage cache versions.
+- Delete outdated caches.
+- Handle service worker updates.
+- Understand navigation fallback.
+- Prevent sensitive data from entering caches.
+- Debug service worker issues.
+
+## **What is a service worker?**
+
+A service worker is a JavaScript file that runs separately from the webpage.
+
+It acts as a programmable network layer between your application and the network.
+
+It supports:
+
+- Request interception.
+- Cache management.
+- Offline functionality.
+- Background synchronization.
+- Push notifications.
+
+It does not directly access the DOM.
+
+**Vue application**
+
+Browser requests a resource
+
+**Service Worker**
+
+Intercepts eligible requests
+
+**Cache Storage**
+
+Cached response
+
+**Network**
+
+Backend or CDN
+
+## **Understand the service worker lifecycle**
+
+A service worker has three important lifecycle stages.
+
+1. **Installing**
+
+   The browser downloads and evaluates the service worker.
+
+   You can cache essential application resources here.
+2. **Activating**
+
+   The new worker becomes active.
+
+   You can remove outdated caches here.
+3. **Activated**
+
+   The worker can control eligible pages and handle events.
+
+   It can intercept fetch requests from controlled clients.
+
+A newly activated service worker does not necessarily control every already-open page immediately. `clients.claim()` can request control of eligible clients during activation.
+
+## **Register a service worker**
+
+In your Vue application:
+
+```
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', async () => {
+    try {
+      const registration =
+        await navigator.serviceWorker.register('/sw.js')
+
+      console.log('Service worker registered', registration)
+    } catch (error) {
+      console.error('Registration failed', error)
+    }
+  })
+}
+```
+
+Important:
+
+- Service workers require HTTPS in production.
+- Localhost is generally treated as a secure development context.
+- The worker's scope depends on its location and registration options.
+- `/sw.js` normally has root scope.
+
+## **Install and activate events**
+
+Create `public/sw.js`.
+
+```
+const CACHE_NAME = 'employee-app-v1'
+
+const APP_FILES = [
+  '/',
+  '/index.html'
+]
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(cache => {
+      return cache.addAll(APP_FILES)
+    })
+  )
+})
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    (async () => {
+      const cacheNames = await caches.keys()
+
+      await Promise.all(
+        cacheNames
+          .filter(name =>
+            name.startsWith('employee-app-') &&
+            name !== CACHE_NAME
+          )
+          .map(name => caches.delete(name))
+      )
+
+      await self.clients.claim()
+    })()
+  )
+})
+```
+
+Explanation:
+
+- `caches.open()` opens or creates a cache.
+- `cache.addAll()` fetches and stores the specified resources.
+- `caches.keys()` returns cache names.
+- `caches.delete()` removes a cache.
+- `clients.claim()` lets the active worker control eligible clients.
+
+Important: `addAll()` fails if one of its required requests fails. Cache only resources that you expect to exist and can fetch successfully.
+
+Also, cache cleanup should target only caches owned by your application. Do not delete unrelated caches.
+
+## **Intercept network requests**
+
+The service worker listens for the `fetch` event.
+
+```
+self.addEventListener('fetch', event => {
+  console.log('Request:', event.request.url)
+})
+```
+
+To respond with a cached resource:
+
+```
+self.addEventListener('fetch', event => {
+  event.respondWith(
+    caches.match(event.request).then(cachedResponse => {
+      return cachedResponse ||
+        fetch(event.request)
+    })
+  )
+})
+```
+
+This is a basic Cache First implementation.
+
+However, it is too broad for a production application. You should filter requests by method, origin, resource type, and route.
+
+For example, do not cache every API response indiscriminately.
+
+## **Cache First strategy**
+
+Best for versioned static assets
+
+The application checks the cache first.
+
+If a cached response exists, it returns it.
+
+Otherwise, it fetches from the network.
+
+**Cache First**
+
+Request
+
+Check cache
+
+Cache hit
+
+Return cached response
+
+Cache miss
+
+Fetch from network
+
+Example:
+
+```
+async function cacheFirst(request) {
+  const cached = await caches.match(request)
+
+  if (cached) {
+    return cached
+  }
+
+  return fetch(request)
+}
+```
+
+Suitable for:
+
+- Versioned JavaScript bundles.
+- CSS files.
+- Logos.
+- Fonts.
+- Static images.
+
+Do not use it blindly for frequently changing employee data.
+
+## **Network First strategy**
+
+Best for frequently changing data
+
+The application tries the network first.
+
+If the network fails, it checks the cache.
+
+```
+async function networkFirst(request) {
+  try {
+    const response = await fetch(request)
+
+    return response
+  } catch {
+    const cached = await caches.match(request)
+
+    if (cached) {
+      return cached
+    }
+
+    return new Response(
+      'You are offline',
+      {
+        status: 503,
+        headers: {
+          'Content-Type': 'text/plain'
+        }
+      }
+    )
+  }
+}
+```
+
+Suitable for:
+
+- Public news.
+- Non-sensitive frequently changing content.
+- Public catalog information.
+
+A production strategy should define how successful network responses are stored and how stale responses are identified.
+
+## **Stale While Revalidate strategy**
+
+Best for frequently viewed content
+
+The application returns cached data immediately when available.
+
+At the same time, it fetches an updated response from the network and refreshes the cache.
+
+```
+async function staleWhileRevalidate(request) {
+  const cachedPromise = caches.match(request)
+
+  const networkPromise = fetch(request).then(
+    async response => {
+      if (response.ok) {
+        const cache = await caches.open('employee-assets-v1')
+
+        await cache.put(
+          request,
+          response.clone()
+        )
+      }
+
+      return response
+    }
+  )
+
+  const cached = await cachedPromise
+
+  if (cached) {
+    return cached
+  }
+
+  return networkPromise
+}
+```
+
+Explanation:
+
+- Cached response is returned immediately if available.
+- Network request runs in parallel.
+- A successful network response refreshes the cache.
+- On a cache miss, the application waits for the network response.
+
+This example does not handle a failed network request when a cached response exists as robustly as a production implementation should. A production implementation should explicitly handle network rejection and cache-write errors.
+
+## **Compare the three strategies**
+
+| Strategy               | First choice      | Fallback        | Suitable for                    |
+| ---------------------- | ----------------- | --------------- | ------------------------------- |
+| Cache First            | Cache             | Network         | Static assets                   |
+| Network First          | Network           | Cache           | Frequently changing public data |
+| Stale While Revalidate | Cache and network | Cached response | Frequently viewed content       |
+
+Interview tip:
+
+Do not choose a caching strategy based only on performance. Consider freshness, privacy, and whether the data is safe to store.
+
+## **Cache API vs HTTP cache**
+
+These are different mechanisms.
+
+| Cache API                          | HTTP cache                                 |
+| ---------------------------------- | ------------------------------------------ |
+| Managed using JavaScript           | Managed by browser HTTP caching rules      |
+| Uses Cache Storage                 | Uses response headers                      |
+| Controlled by service worker logic | Controlled mainly by HTTP cache directives |
+| Supports custom cache names        | Uses HTTP caching semantics                |
+
+Example HTTP header:
+
+```
+Cache-Control: max-age=3600
+```
+
+This instructs compatible HTTP caches that the response is fresh for one hour.
+
+The Cache API does not automatically enforce HTTP freshness rules in the same way. Your service worker logic must manage its own cache policies.
+
+## **Handle service worker updates**
+
+Suppose your application currently uses:
+
+```
+const CACHE_NAME = 'employee-app-v1'
+```
+
+You release a new version:
+
+```
+const CACHE_NAME = 'employee-app-v2'
+```
+
+The browser detects the changed service worker file and installs the new worker.
+
+The new worker normally waits until the old worker no longer controls clients.
+
+You can use:
+
+```
+self.skipWaiting()
+```
+
+This asks the installing worker to move to the waiting/activation process without waiting for all existing clients to close.
+
+Use it carefully.
+
+A new service worker might control a page that still has old JavaScript running. Mixing old and new application versions can cause compatibility problems.
+
+A safer production approach is to coordinate activation with the application, notify users about updates, and reload at an appropriate point.
+
+## **Vue application update notification**
+
+You can listen for a waiting worker:
+
+```
+navigator.serviceWorker.ready.then(registration => {
+  if (registration.waiting) {
+    console.log('An application update is ready')
+  }
+
+  registration.addEventListener('updatefound', () => {
+    const newWorker = registration.installing
+
+    newWorker?.addEventListener('statechange', () => {
+      if (
+        newWorker.state === 'installed' &&
+        navigator.serviceWorker.controller
+      ) {
+        console.log('New version available')
+      }
+    })
+  })
+})
+```
+
+Your UI might display:
+
+"New version available. Reload to update."
+
+The user can then reload at a safe point.
+
+## **Navigation fallback**
+
+When users open a page offline, the service worker might return a cached application shell.
+
+Example:
+
+```
+self.addEventListener('fetch', event => {
+  const request = event.request
+
+  if (
+    request.method === 'GET' &&
+    request.mode === 'navigate'
+  ) {
+    event.respondWith(
+      fetch(request).catch(async () => {
+        return (
+          await caches.match('/index.html') ||
+          new Response('Offline', { status: 503 })
+        )
+      })
+    )
+  }
+})
+```
+
+This supports single-page application navigation when the cached application shell is available.
+
+It does not mean every page's data is available offline. Your Vue application must separately manage cached data and offline states.
+
+## **Security: What should you cache?**
+
+Never treat Cache Storage as a secure private database.
+
+For an Employee Management System:
+
+| Resource                        | Cache recommendation                                                  |
+| ------------------------------- | --------------------------------------------------------------------- |
+| Logo                            | Cache                                                                 |
+| CSS and JS bundles              | Cache                                                                 |
+| Public department list          | Cache if appropriate                                                  |
+| Employee salary records         | Avoid caching                                                         |
+| Authentication tokens           | Never cache as ordinary responses                                     |
+| Confidential employee documents | Avoid caching unless a carefully designed security requirement exists |
+
+A `Cache-Control: no-store` response header does not automatically stop custom service worker code from explicitly writing the response into Cache Storage.
+
+Your service worker must enforce its own rules.
+
+## **Debug service workers**
+
+In Chrome:
+
+1. Open Developer Tools.
+2. Open the Application tab.
+3. Select Service Workers.
+4. Inspect registration and lifecycle state.
+5. Use Update to check for a new worker.
+6. Use Unregister to remove the registration during debugging.
+7. Inspect Cache Storage to see saved resources.
+
+Useful checks:
+
+- Is the service worker registered?
+- Is it activated?
+- Does the page have a controller?
+- Is the expected cache present?
+- Are old caches being removed?
+- Is the fetch handler intercepting the intended request?
+- Is the browser serving stale content?
+
+## **Workplace ticket**
+
+Employee Management System
+
+Ticket: PWA-118, Improve service worker caching and update handling.
+
+Requirements:
+
+- Cache application shell resources.
+- Use Cache First for versioned static assets.
+- Use Network First for appropriate public API resources.
+- Implement a navigation fallback.
+- Remove outdated application caches.
+- Display a new-version notification.
+- Avoid caching confidential employee information.
+- Handle offline requests gracefully.
+- Test the service worker lifecycle.
+
+Expected result: The application loads its basic interface offline, serves suitable cached resources, and updates safely when a new release becomes available.
+
+## **Practical exercises**
+
+### **Exercise A: Service worker lifecycle**
+
+Explain:
+
+- Installing.
+- Activating.
+- Activated.
+- The purpose of `clients.claim()`.
+- The purpose of `skipWaiting()`.
+
+### **Exercise B: Cache First**
+
+Write a function that:
+
+- Checks Cache Storage.
+- Returns the cached response when available.
+- Fetches from the network on a cache miss.
+- Stores a successful response.
+
+### **Exercise C: Network First**
+
+Write a function that:
+
+- Attempts the network request.
+- Returns the network response when successful.
+- Uses a cached response when the network fails.
+- Returns HTTP 503 when neither is available.
+
+### **Exercise D: Stale While Revalidate**
+
+Explain the execution sequence when:
+
+- A cached response exists.
+- A new network response arrives.
+- The cache gets updated.
+
+What happens when the cache is empty?
+
+### **Exercise E: Cache versioning**
+
+Your application has these caches:
+
+```
+const cacheNames = [
+  'employee-app-v1',
+  'employee-app-v2',
+  'employee-app-v3',
+  'other-library-cache'
+]
+```
+
+The current application cache is `employee-app-v3`.
+
+Which caches should be deleted? Explain why.
+
+### **Exercise F: Service worker updates**
+
+Explain:
+
+- How the browser detects a changed service worker.
+- Why a new worker waits.
+- What `skipWaiting()` does.
+- Why immediately activating a new worker might create compatibility problems.
+
+### **Exercise G: Security**
+
+Explain why you should avoid caching employee salary information and why `Cache-Control: no-store` alone does not stop custom service worker code from explicitly caching a response.
+
+### **Exercise H: Interview question**
+
+Explain how you would implement a production-ready service worker strategy for a Vue 3 Employee Management System.
+
+Include lifecycle, caching strategies, cache versioning, navigation fallback, update notifications, security, and debugging.
+
+## **Knowledge assessment**
+
+**1. During which service worker lifecycle stage should outdated caches normally be removed?**
+
+Installing
+
+Activating
+
+Downloading
+
+Unregistered
+
+**2. Which strategy checks Cache Storage before the network?**
+
+Network First
+
+Stale While Revalidate
+
+Cache First
+
+Background Sync
+
+**3. Which strategy returns cached content while fetching an updated response?**
+
+Cache First
+
+Network First
+
+Stale While Revalidate
+
+Request Blocking
+
+**4. What does self.skipWaiting() request?**
+
+Immediate deletion of all caches
+
+The installing worker to move toward activation without waiting for existing clients to close
+
+The browser to disable service workers
+
+The page to clear localStorage
+
+**5. Which resource should generally not be stored in an ordinary application cache?**
+
+Versioned CSS bundle
+
+Public logo
+
+Confidential employee salary information
+
+Public font file
+
+# **All Exercise Answers**
+
+Here are the complete solutions for Exercises A-H and all five assessment questions.
+
+## **Exercise A: Service worker lifecycle**
+
+A service worker has three main lifecycle stages.
+
+### **Installing**
+
+The browser downloads and evaluates the service worker.
+
+You typically use the `install` event to cache essential application resources.
+
+```
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open('employee-app-v1')
+  )
+})
+```
+
+### **Activating**
+
+The new service worker becomes active.
+
+You typically use the `activate` event to delete outdated caches.
+
+```
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.delete('employee-app-v1')
+  )
+})
+```
+
+This deletion is only an illustration. A real cleanup should delete outdated application caches, not the cache currently in use.
+
+### **Activated**
+
+The service worker is active and ready to handle events.
+
+It can intercept eligible requests from controlled pages.
+
+### **Purpose of&#x20;**`clients.claim()`
+
+```
+self.clients.claim()
+```
+
+It allows an activated service worker to take control of eligible existing clients within its scope.
+
+Without it, existing pages might remain uncontrolled until a later navigation or reload.
+
+### **Purpose of&#x20;**`skipWaiting()`
+
+```
+self.skipWaiting()
+```
+
+It asks the installing service worker to skip the normal waiting stage and move toward activation.
+
+Use it carefully because the new worker might control a page that still runs an older version of your application.
+
+## **Exercise B: Cache First**
+
+Requirements:
+
+- Check Cache Storage.
+- Return cached response if available.
+- Fetch from the network on a cache miss.
+- Store successful responses.
+
+Solution:
+
+```
+async function cacheFirst(request) {
+  const cache = await caches.open(
+    'employee-assets-v1'
+  )
+
+  const cachedResponse = await cache.match(request)
+
+  if (cachedResponse) {
+    return cachedResponse
+  }
+
+  const networkResponse = await fetch(request)
+
+  if (networkResponse.ok) {
+    await cache.put(
+      request,
+      networkResponse.clone()
+    )
+  }
+
+  return networkResponse
+}
+```
+
+Explanation:
+
+```
+const cachedResponse = await cache.match(request)
+```
+
+Searches the specified cache.
+
+```
+if (cachedResponse) {
+  return cachedResponse
+}
+```
+
+Returns the cached response when available.
+
+```
+const networkResponse = await fetch(request)
+```
+
+Fetches from the network when there is no cached response.
+
+```
+networkResponse.clone()
+```
+
+Creates a copy because response bodies are streams and are normally consumed only once.
+
+The original response remains available to return to the browser.
+
+Suitable for versioned static assets such as JavaScript, CSS, fonts, and logos.
+
+## **Exercise C: Network First**
+
+Requirements:
+
+- Try the network first.
+- Return the network response if successful.
+- Use cached response if the network fails.
+- Return HTTP 503 if neither is available.
+
+Solution:
+
+```
+async function networkFirst(request) {
+  const cache = await caches.open(
+    'employee-api-v1'
+  )
+
+  try {
+    const networkResponse = await fetch(request)
+
+    if (networkResponse.ok) {
+      await cache.put(
+        request,
+        networkResponse.clone()
+      )
+    }
+
+    return networkResponse
+
+  } catch (error) {
+    const cachedResponse = await cache.match(request)
+
+    if (cachedResponse) {
+      return cachedResponse
+    }
+
+    return new Response(
+      'Service unavailable. Please try again.',
+      {
+        status: 503,
+        headers: {
+          'Content-Type': 'text/plain'
+        }
+      }
+    )
+  }
+}
+```
+
+Explanation:
+
+- The network request runs first.
+- Successful responses are cached.
+- If the network request fails, the cache is checked.
+- If no cached response exists, HTTP 503 is returned.
+
+Important production consideration:
+
+A `fetch()` call does not throw for HTTP 404 or 500 responses. It rejects mainly for network-level failures. If your strategy should fall back for particular HTTP status codes, handle those explicitly.
+
+Also, this strategy should only be applied to data approved for caching. Do not automatically cache authenticated employee API responses.
+
+## **Exercise D: Stale While Revalidate**
+
+### **What happens when a cached response exists?**
+
+Suppose the cache contains:
+
+```
+{
+  "department": "IT"
+}
+```
+
+The network has a newer version:
+
+```
+{
+  "department": "HR"
+}
+```
+
+Execution sequence:
+
+1. The application checks Cache Storage.
+2. It finds the cached IT response.
+3. It returns the cached response immediately.
+4. A network request runs simultaneously.
+5. The network returns the updated HR response.
+6. The application replaces the cached response with HR.
+7. The next request receives HR from the cache.
+
+### **What happens when the cache is empty?**
+
+1. The application checks Cache Storage.
+2. No cached response exists.
+3. The network request runs.
+4. The application waits for the network response.
+5. A successful response is returned and cached.
+
+Example:
+
+```
+async function staleWhileRevalidate(request) {
+  const cache = await caches.open(
+    'employee-assets-v1'
+  )
+
+  const cachedPromise = cache.match(request)
+
+  const networkPromise = fetch(request).then(
+    async response => {
+      if (response.ok) {
+        await cache.put(
+          request,
+          response.clone()
+        )
+      }
+
+      return response
+    }
+  )
+
+  const cached = await cachedPromise
+
+  if (cached) {
+    // Return cached response immediately.
+    // Refresh the cache in the background.
+    void networkPromise.catch(error => {
+      console.error('Cache refresh failed', error)
+    })
+
+    return cached
+  }
+
+  // Cache miss: wait for network.
+  return networkPromise
+}
+```
+
+This implementation is suitable for eligible cacheable resources. A production implementation should also handle cache-write failures and restrict which requests enter the cache.
+
+Key distinction:
+
+Stale While Revalidate prioritizes fast responses while refreshing data in the background.
+
+## **Exercise E: Cache versioning**
+
+Given:
+
+```
+const cacheNames = [
+  'employee-app-v1',
+  'employee-app-v2',
+  'employee-app-v3',
+  'other-library-cache'
+]
+
+const currentCache = 'employee-app-v3'
+```
+
+### **Which caches should be deleted?**
+
+- `employee-app-v1`: Delete.
+- `employee-app-v2`: Delete.
+- `employee-app-v3`: Keep.
+- `other-library-cache`: Keep.
+
+Why?
+
+The first three caches belong to the employee application.
+
+Version 3 is the current version.
+
+The other library cache does not belong to our application, so we should not delete it.
+
+Solution:
+
+```
+const CURRENT_CACHE = 'employee-app-v3'
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    (async () => {
+      const cacheNames = await caches.keys()
+
+      const outdatedCaches = cacheNames.filter(
+        name =>
+          name.startsWith('employee-app-') &&
+          name !== CURRENT_CACHE
+      )
+
+      await Promise.all(
+        outdatedCaches.map(name => {
+          return caches.delete(name)
+        })
+      )
+
+      await self.clients.claim()
+    })()
+  )
+})
+```
+
+Expected remaining caches:
+
+```
+[
+  'employee-app-v3',
+  'other-library-cache'
+]
+```
+
+## **Exercise F: Service worker updates**
+
+### **How does the browser detect a changed service worker?**
+
+The browser periodically checks the registered service worker script.
+
+When it detects a byte-level change, it downloads and installs the new version.
+
+### **Why does a new worker wait?**
+
+The browser normally waits until the old service worker no longer controls existing clients.
+
+This avoids unexpectedly replacing the active worker while older application pages are still running.
+
+### **What does&#x20;**`skipWaiting()`**&#x20;do?**
+
+It requests that the installing worker skip the normal waiting phase.
+
+```
+self.skipWaiting()
+```
+
+The worker can then proceed toward activation.
+
+### **Why might immediate activation cause compatibility problems?**
+
+Suppose:
+
+- The existing page runs application version 1.
+- The new service worker contains version 2.
+- The new worker activates while the old page remains open.
+
+The old JavaScript might expect old API responses or cache structures.
+
+The new service worker might use different formats or routes.
+
+This can create compatibility issues.
+
+### **Recommended production approach**
+
+1. Detect the new service worker.
+2. Notify the user that an update is available.
+3. Let the user choose when to reload.
+4. Activate the new worker.
+5. Reload the application at a safe point.
+
+Example update message:
+
+```
+const registration =
+  await navigator.serviceWorker.ready
+
+if (registration.waiting) {
+  console.log('Update available')
+}
+```
+
+For an actual update flow, the page and worker need a message protocol to coordinate activation.
+
+## **Exercise G: Security**
+
+### **Why should employee salary information not be cached?**
+
+Salary information is confidential employee data.
+
+If stored in Cache Storage:
+
+- It might remain after logout.
+- Another user of the same browser profile might access cached data.
+- It might remain available offline after permissions change.
+- A service worker bug might expose it to an unauthorized page.
+
+Therefore, ordinary application caches should not store confidential salary responses.
+
+Use appropriate server-side authorization and cache-control policies.
+
+For sensitive API responses, a common header is:
+
+```
+Cache-Control: no-store
+```
+
+### **Why is&#x20;**`Cache-Control: no-store`**&#x20;not enough?**
+
+HTTP caching rules and the Cache API are separate mechanisms.
+
+A custom service worker can explicitly store a response:
+
+```
+const response = await fetch(request)
+
+const cache = await caches.open('employee-cache')
+
+await cache.put(
+  request,
+  response.clone()
+)
+```
+
+The service worker's custom caching logic must enforce the application's security policy.
+
+A safe approach is to explicitly allow only approved resource types and routes into Cache Storage.
+
+Never assume a response header automatically prevents custom JavaScript from writing a response into Cache Storage.
+
+## **Exercise H: Interview question**
+
+Question: Explain how you would implement a production-ready service worker strategy for a Vue 3 Employee Management System.
+
+### **Interview-ready answer**
+
+I would implement service worker functionality to improve application loading, offline availability, and update management.
+
+First, I would register the service worker from the Vue application and handle its lifecycle events.
+
+During installation, I would cache essential application shell resources such as the HTML entry point, CSS, JavaScript, and required static assets.
+
+For versioned static resources, I would use the Cache First strategy because those resources change when a new application build is released.
+
+For suitable public API data, I would use Network First so the application prefers fresh data and falls back to cached data when the network is unavailable.
+
+For frequently viewed non-sensitive resources, I would consider Stale While Revalidate to provide fast responses while refreshing the cache.
+
+During activation, I would remove outdated caches while preserving caches belonging to other applications.
+
+I would also implement navigation fallback so users can load the application shell when offline.
+
+For service worker updates, I would detect a waiting worker and display a notification asking the user to reload when convenient.
+
+From a security perspective, I would avoid caching confidential employee information, salary records, and authentication data. I would enforce backend authorization and define strict caching rules inside the service worker.
+
+Finally, I would test the service worker lifecycle, network requests, Cache Storage, offline behavior, and updates using Chrome Developer Tools.
+
+### **Important follow-up interview questions**
+
+| Question                                            | Answer                                                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------- |
+| What is a service worker?                           | A background script that can intercept network requests and manage caching. |
+| What is Cache First?                                | Check the cache before requesting the network.                              |
+| What is Network First?                              | Try the network before checking the cache.                                  |
+| What is Stale While Revalidate?                     | Return cached content while refreshing it from the network.                 |
+| What is `skipWaiting()`?                            | Requests that an installing worker skip the waiting stage.                  |
+| What is `clients.claim()`?                          | Allows the active worker to control eligible clients.                       |
+| Why version caches?                                 | To identify and remove outdated resources.                                  |
+| Why avoid caching salary data?                      | To reduce the risk of exposing confidential information.                    |
+| Does Cache API follow HTTP freshness automatically? | No. Custom caching logic must manage freshness.                             |
+
+## **Assessment answers**
+
+All 5 answers verified
+
+| Question | Correct answer                                                                                   | Explanation                                                            |
+| -------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| 1        | B. Activating                                                                                    | The activate event is used for outdated cache cleanup.                 |
+| 2        | C. Cache First                                                                                   | Checks Cache Storage before the network.                               |
+| 3        | C. Stale While Revalidate                                                                        | Returns cached content while refreshing it.                            |
+| 4        | B. The installing worker to move toward activation without waiting for existing clients to close | This is the purpose of `skipWaiting()`.                                |
+| 5        | C. Confidential employee salary information                                                      | Confidential data should not be stored in ordinary application caches. |
+
+# **Web Performance Monitoring and Core Web Vitals in Vue 3**
+
+Today, you will learn how to measure real application performance, identify slow pages, understand browser rendering metrics, and improve user experience.
+
+You have already studied Vue performance optimization, lazy loading, code splitting, virtual scrolling, and caching. Today we focus on measuring performance in real production applications.
+
+## **Learning goals**
+
+- Understand Core Web Vitals.
+- Measure loading performance.
+- Understand Largest Contentful Paint (LCP).
+- Understand Interaction to Next Paint (INP).
+- Understand Cumulative Layout Shift (CLS).
+- Measure JavaScript execution and long tasks.
+- Use browser Performance APIs.
+- Monitor real user performance.
+- Understand Lighthouse and field data.
+- Implement performance monitoring in Vue 3.
+
+## **What is web performance monitoring?**
+
+Web performance monitoring measures how quickly and smoothly users experience your application.
+
+Consider your Employee Management System.
+
+A manager opens the employee dashboard.
+
+They might experience:
+
+- A slow initial page load.
+- A blank screen while data loads.
+- A button that responds slowly.
+- A table that shifts while images load.
+- A search operation that freezes the browser.
+
+Performance monitoring helps you identify these problems using measurable data.
+
+## **Understand Core Web Vitals**
+
+Google uses three Core Web Vitals to measure important aspects of user experience.
+
+**Core Web Vitals**
+
+**LCP**
+
+Good: ≤ 2.5 s
+
+# **2.5 s**
+
+Largest Contentful Paint. Loading performance.
+
+**INP**
+
+Good: ≤ 200 ms
+
+# **200 ms**
+
+Interaction to Next Paint. Responsiveness.
+
+**CLS**
+
+Good: ≤ 0.1
+
+# **0.1**
+
+Cumulative Layout Shift. Visual stability.
+
+Good thresholds are evaluated at the 75th percentile of page visits, separately for mobile and desktop.
+
+## **Largest Contentful Paint (LCP)**
+
+LCP measures when the largest visible content element in the viewport finishes rendering.
+
+Common LCP elements include:
+
+- Large images.
+- Hero banners.
+- Large headings.
+- Main content blocks.
+
+Example:
+
+A manager opens the dashboard.
+
+The page initially displays a small header. The largest dashboard heading or main content image appears later.
+
+LCP measures when the largest eligible content element is rendered.
+
+
+Thresholds:
+
+| LCP                    | Rating            |
+| ---------------------- | ----------------- |
+| 2.5 seconds or less    | Good              |
+| Above 2.5 to 4 seconds | Needs improvement |
+| Above 4 seconds        | Poor              |
+
+### **How to improve LCP**
+
+- Optimize large images.
+- Use modern image formats such as WebP or AVIF.
+- Reduce server response time.
+- Avoid unnecessary render-blocking resources.
+- Preload critical resources when justified.
+- Reduce unnecessary JavaScript.
+- Prioritize the main content.
+
+Example image:
+
+```
+<img
+  src="/dashboard.webp"
+  alt="Employee dashboard"
+  width="1200"
+  height="600"
+/>
+```
+
+Providing dimensions helps the browser reserve space and reduces layout shifts.
+
+## **Interaction to Next Paint (INP)**
+
+INP measures the responsiveness of a page by observing user interactions and the delay until the next visual update.
+
+Examples:
+
+- Clicking an employee search button.
+- Opening a dropdown.
+- Submitting an employee form.
+- Filtering a large table.
+
+Thresholds:
+
+| INP                 | Rating            |
+| ------------------- | ----------------- |
+| 200 ms or less      | Good              |
+| Above 200 to 500 ms | Needs improvement |
+| Above 500 ms        | Poor              |
+
+### **What causes poor INP?**
+
+- Long JavaScript tasks.
+- Large synchronous calculations.
+- Excessive DOM updates.
+- Heavy event handlers.
+- Too many reactive dependencies.
+- Rendering large lists without virtualization.
+
+### **How to improve INP**
+
+- Break up long-running JavaScript work.
+- Use Web Workers for suitable heavy computations.
+- Reduce unnecessary component updates.
+- Use virtual scrolling for large tables.
+- Avoid expensive synchronous work in click handlers.
+- Keep event handlers focused.
+
+Example:
+
+Bad approach:
+
+```
+function handleSearch() {
+  const result = employees.value.filter(employee => {
+    return expensiveSearch(employee)
+  })
+
+  filteredEmployees.value = result
+}
+```
+
+If the dataset is large and the search operation is expensive, this might block the main thread.
+
+Better approaches include debouncing input, reducing repeated work, profiling the operation, and using a Web Worker when computation is genuinely heavy.
+
+## **Cumulative Layout Shift (CLS)**
+
+CLS measures unexpected visual movement during a page's lifetime.
+
+Example:
+
+A manager is about to click the Edit button.
+
+An employee profile image loads above the button. The content shifts downward.
+
+The manager accidentally clicks another control.
+
+This is a layout stability problem.
+
+Thresholds:
+
+| CLS               | Rating            |
+| ----------------- | ----------------- |
+| 0.1 or less       | Good              |
+| Above 0.1 to 0.25 | Needs improvement |
+| Above 0.25        | Poor              |
+
+### **How to improve CLS**
+
+Reserve space for images:
+
+```
+<img
+  src="/employee.webp"
+  width="200"
+  height="200"
+  alt="Employee"
+/>
+```
+
+Reserve space for dynamic content:
+
+```
+.employee-avatar {
+  width: 200px;
+  height: 200px;
+  aspect-ratio: 1;
+}
+
+.dashboard-banner {
+  min-height: 120px;
+}
+```
+
+Avoid inserting unexpected content above existing content.
+
+For dynamically loaded content, use skeleton placeholders with appropriate dimensions.
+
+Important: CLS is not simply the number of times an element moves. It uses layout-shift scores and session windows. Expected user-initiated layout changes are treated differently from unexpected shifts.
+
+## **Understand the Performance API**
+
+Browsers expose performance information through the Performance API.
+
+Example:
+
+```
+const navigationEntries =
+  performance.getEntriesByType('navigation')
+
+console.log(navigationEntries)
+```
+
+You can inspect navigation timing:
+
+```
+const navigation =
+  performance.getEntriesByType(
+    'navigation'
+  )[0] as PerformanceNavigationTiming
+
+console.log(
+  'DOM content loaded:',
+  navigation.domContentLoadedEventEnd
+)
+
+console.log(
+  'Page load duration:',
+  navigation.loadEventEnd
+)
+```
+
+These values are timing measurements relative to the navigation start, not automatically Core Web Vitals.
+
+## **Measure LCP using PerformanceObserver**
+
+```
+function observeLCP() {
+  if (!('PerformanceObserver' in window)) {
+    return
+  }
+
+  const observer = new PerformanceObserver(list => {
+    const entries = list.getEntries()
+
+    const lastEntry = entries[entries.length - 1]
+
+    console.log(
+      'LCP:',
+      lastEntry.startTime
+    )
+  })
+
+  observer.observe({
+    type: 'largest-contentful-paint',
+    buffered: true
+  })
+
+  return observer
+}
+```
+
+This is a simplified diagnostic observer.
+
+For production measurement, use a maintained Web Vitals library. Correct reporting requires handling page visibility, lifecycle events, and metric finalization.
+
+## **Measure layout shifts**
+
+```
+function observeLayoutShifts() {
+  if (
+    !('PerformanceObserver' in window)
+  ) {
+    return
+  }
+
+  const observer = new PerformanceObserver(list => {
+    for (const entry of list.getEntries()) {
+      const shift = entry as PerformanceEntry & {
+        value: number
+        hadRecentInput: boolean
+      }
+
+      if (!shift.hadRecentInput) {
+        console.log(
+          'Layout shift:',
+          shift.value
+        )
+      }
+    }
+  })
+
+  observer.observe({
+    type: 'layout-shift',
+    buffered: true
+  })
+
+  return observer
+}
+```
+
+This reports individual layout shifts. It does not calculate the complete CLS metric by itself.
+
+## **Understand long tasks**
+
+A long task is a main-thread task lasting more than 50 milliseconds.
+
+Long tasks can delay:
+
+- Button interactions.
+- Input responses.
+- Animations.
+- Rendering.
+
+Observe long tasks:
+
+```
+function observeLongTasks() {
+  if (!('PerformanceObserver' in window)) {
+    return
+  }
+
+  try {
+    const observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        console.log(
+          'Long task duration:',
+          entry.duration
+        )
+      }
+    })
+
+    observer.observe({
+      type: 'longtask',
+      buffered: true
+    })
+
+    return observer
+  } catch (error) {
+    console.log('Long task observation unavailable')
+  }
+}
+```
+
+Browser support for performance entry types varies.
+
+## **Use the Web Vitals library**
+
+For production applications, use the maintained `web-vitals` package rather than building all metric calculations yourself.
+
+Install:
+
+```
+npm install web-vitals
+```
+
+Create `src/utils/performance.ts`:
+
+```
+import {
+  onCLS,
+  onINP,
+  onLCP
+} from 'web-vitals'
+
+export function reportWebVitals() {
+  onCLS(metric => {
+    console.log('CLS:', metric.value)
+  })
+
+  onINP(metric => {
+    console.log('INP:', metric.value)
+  })
+
+  onLCP(metric => {
+    console.log('LCP:', metric.value)
+  })
+}
+```
+
+Call it from your application entry point:
+
+```
+import { createApp } from 'vue'
+import App from './App.vue'
+
+import { reportWebVitals } from './utils/performance'
+
+const app = createApp(App)
+
+app.mount('#app')
+
+reportWebVitals()
+```
+
+In production, send metrics to your monitoring endpoint rather than relying on console logs.
+
+## **Send performance metrics to a backend**
+
+Example:
+
+```
+import type { Metric } from 'web-vitals'
+
+async function sendMetric(metric: Metric) {
+  try {
+    await fetch('/api/performance-metrics', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        name: metric.name,
+        value: metric.value,
+        rating: metric.rating,
+        id: metric.id,
+        navigationType: metric.navigationType
+      }),
+      keepalive: true
+    })
+  } catch (error) {
+    console.error('Metric reporting failed', error)
+  }
+}
+```
+
+Register it:
+
+```
+import {
+  onCLS,
+  onINP,
+  onLCP
+} from 'web-vitals'
+
+export function reportWebVitals() {
+  onCLS(sendMetric)
+  onINP(sendMetric)
+  onLCP(sendMetric)
+}
+```
+
+The backend can aggregate metrics and show performance trends.
+
+Avoid collecting personal information or sensitive employee data in telemetry.
+
+## **Lighthouse vs Real User Monitoring**
+
+These are different measurement approaches.
+
+| Lighthouse                | Real User Monitoring         |
+| ------------------------- | ---------------------------- |
+| Lab testing               | Actual user measurements     |
+| Controlled conditions     | Real devices and networks    |
+| Helps reproduce issues    | Shows real-world experience  |
+| Useful during development | Useful after deployment      |
+| A diagnostic snapshot     | Performance trends over time |
+
+Lighthouse is available in Chrome DevTools.
+
+Real User Monitoring (RUM) collects metrics from actual visitors.
+
+Google also provides field data through the Chrome User Experience Report (CrUX), where eligible data is available.
+
+## **Workplace ticket**
+
+Employee Management System
+
+Ticket: PERF-119, Add production performance monitoring.
+
+Requirements:
+
+- Measure LCP, INP, and CLS.
+- Report metrics from actual users.
+- Include navigation type.
+- Identify slow dashboard loading.
+- Monitor expensive employee table interactions.
+- Detect unexpected layout shifts.
+- Send metrics to a backend monitoring endpoint.
+- Avoid collecting confidential employee information.
+- Compare mobile and desktop performance.
+
+Expected result: The team can identify real performance problems and measure whether optimizations improve the user experience.
+
+## **Practical exercises**
+
+### **Exercise A: Core Web Vitals**
+
+Explain:
+
+- What LCP measures.
+- What INP measures.
+- What CLS measures.
+- Their respective good thresholds.
+- Why the 75th percentile matters.
+
+### **Exercise B: LCP**
+
+Your dashboard has an LCP of 4.8 seconds.
+
+Identify at least five possible improvements.
+
+Explain which resource or browser activity each improvement targets.
+
+### **Exercise C: INP**
+
+An employee table takes 650 milliseconds to respond when the manager clicks a filter button.
+
+Explain:
+
+- Why this is a performance problem.
+- What might cause the delay.
+- How you would investigate it.
+- How you would improve it.
+
+### **Exercise D: CLS**
+
+An employee profile image loads without reserved dimensions.
+
+The page shifts when the image appears.
+
+Write an HTML solution and explain why it prevents the layout shift.
+
+### **Exercise E: PerformanceObserver**
+
+Write code that observes long tasks and logs their durations.
+
+Include a browser-support check.
+
+### **Exercise F: Vue integration**
+
+Create a reusable function that reports LCP, INP, and CLS using the `web-vitals` package.
+
+Explain where you would call the function in a Vue application.
+
+### **Exercise G: Lighthouse vs RUM**
+
+Compare Lighthouse and Real User Monitoring.
+
+Explain why a good Lighthouse score does not guarantee every real user has a good experience.
+
+### **Exercise H: Interview question**
+
+Explain how you would investigate and improve performance in a production Vue 3 Employee Management System.
+
+Include Core Web Vitals, Performance API, Lighthouse, real user monitoring, and practical optimization methods.
+
+## **Knowledge assessment**
+
+**1. Which Core Web Vital measures loading performance?**
+
+INP
+
+CLS
+
+LCP
+
+TTFB
+
+**2. What is the good INP threshold?**
+
+100 ms or less
+
+200 ms or less
+
+500 ms or less
+
+2.5 seconds or less
+
+**3. Which metric measures unexpected visual layout movement?**
+
+LCP
+
+INP
+
+TTFB
+
+CLS
+
+**4. What is a long task?**
+
+A main-thread task lasting more than 50 milliseconds
+
+A network request lasting 10 seconds
+
+A cached image
+
+A Vue component with many props
+
+**5. What does Real User Monitoring measure?**
+
+Only simulated laboratory performance
+
+Actual performance experienced by users
+
+Only JavaScript bundle size
+
+Only backend database speed
+
+# **All Exercise and Assessment Answers**
+
+Topic: Web Performance Monitoring and Core Web Vitals in Vue 3.
+
+## **Exercise A: Core Web Vitals**
+
+Core Web Vitals measure three important aspects of user experience.
+
+| Metric | What it measures           | Good threshold |
+| ------ | -------------------------- | -------------- |
+| LCP    | Loading performance        | ≤ 2.5 seconds  |
+| INP    | Interaction responsiveness | ≤ 200 ms       |
+| CLS    | Visual stability           | ≤ 0.1          |
+
+LCP (Largest Contentful Paint)
+
+- Measures when the largest eligible content element becomes visible.
+- Examples include a large heading, image, or content block.
+- A high LCP means users wait too long for the main content.
+
+INP (Interaction to Next Paint)
+
+- Measures responsiveness to user interactions.
+- Examples include clicking buttons, opening dropdowns, and filtering tables.
+- A high INP means the application responds slowly.
+
+CLS (Cumulative Layout Shift)
+
+- Measures unexpected visual movement.
+- Example: An employee image loads and pushes the Edit button downward.
+- A high CLS creates a poor user experience.
+
+Why does the 75th percentile matter?
+
+It represents the experience at or below which 75% of measured visits fall.
+
+For example:
+
+Suppose 100 users visit your dashboard.
+
+- 75 users experience an LCP of 2.5 seconds or less.
+- 25 users experience an LCP above 2.5 seconds.
+
+The 75th-percentile LCP is the value at the boundary between those groups.
+
+This helps teams evaluate performance for most users rather than relying on an average that hides slow experiences.
+
+Metrics are evaluated separately for mobile and desktop.
+
+## **Exercise B: Improve LCP**
+
+Problem: Dashboard LCP is 4.8 seconds.
+
+The target is 2.5 seconds or less.
+
+Five improvements:
+
+| Improvement                                  | What it addresses                                 |
+| -------------------------------------------- | ------------------------------------------------- |
+| Optimize large images                        | Reduces image download time                       |
+| Use WebP or AVIF                             | Reduces image file size                           |
+| Reduce server response time                  | Speeds up initial HTML delivery                   |
+| Remove unnecessary render-blocking resources | Allows important content to render sooner         |
+| Lazy-load below-the-fold content             | Reduces competition for initial loading resources |
+
+Additional improvements:
+
+- Use route-level code splitting.
+- Avoid loading unnecessary JavaScript.
+- Preload the actual critical LCP image when appropriate.
+- Use a CDN for static assets.
+- Avoid unnecessary API calls before displaying the main content.
+
+Example:
+
+```
+<img
+  src="/dashboard.webp"
+  alt="Employee dashboard"
+  width="1200"
+  height="600"
+  fetchpriority="high"
+/>
+```
+
+Use `fetchpriority="high"` only for the genuinely important image, such as the LCP image.
+
+Do not lazy-load the LCP image.
+
+## **Exercise C: Improve INP**
+
+Problem: Clicking an employee table filter takes 650 milliseconds to respond.
+
+Good INP is 200 milliseconds or less.
+
+Why is this a problem?
+
+The browser takes too long to process the interaction and present the next visual update.
+
+Possible causes:
+
+- Filtering thousands of employee records synchronously.
+- Expensive calculations inside event handlers.
+- Rendering too many table rows.
+- Unnecessary Vue component updates.
+- Heavy JavaScript execution.
+
+How would you investigate?
+
+Step 1: Reproduce the problem.
+
+Open Chrome DevTools.
+
+Go to Performance and record the filter interaction.
+
+Step 2: Inspect the main thread.
+
+Look for long tasks and expensive JavaScript functions.
+
+Step 3: Inspect Vue rendering.
+
+Use Vue DevTools to identify components that update unnecessarily.
+
+Step 4: Identify the bottleneck.
+
+Determine whether the delay comes from JavaScript execution, DOM rendering, or another part of the interaction.
+
+How would you improve it?
+
+1. Debounce search input to reduce repeated filtering.
+2. Use pagination or virtual scrolling for large tables.
+3. Avoid unnecessary component updates.
+4. Cache expensive derived calculations with `computed()`.
+5. Move suitable heavy calculations into a Web Worker.
+6. Break up long JavaScript tasks.
+
+Example:
+
+```
+import { computed, ref } from 'vue'
+
+const employees = ref<Employee[]>([])
+const searchText = ref('')
+
+const filteredEmployees = computed(() => {
+  const search = searchText.value
+    .trim()
+    .toLowerCase()
+
+  return employees.value.filter(employee =>
+    employee.name.toLowerCase().includes(search)
+  )
+})
+```
+
+This avoids recalculating the filtered list until a dependency changes.
+
+However, `computed()` does not make an expensive calculation asynchronous. For sufficiently large datasets, use profiling to decide whether a Worker or server-side filtering is appropriate.
+
+## **Exercise D: Prevent CLS**
+
+Problem: An employee profile image loads without reserved dimensions.
+
+Solution:
+
+```
+<img
+  src="/employee-profile.webp"
+  alt="Employee profile"
+  width="200"
+  height="200"
+/>
+```
+
+CSS:
+
+```
+.employee-image {
+  width: 200px;
+  height: 200px;
+  object-fit: cover;
+}
+```
+
+Vue template:
+
+```
+<template>
+  <div class="employee-profile">
+    <img
+      class="employee-image"
+      src="/employee-profile.webp"
+      alt="Employee profile"
+      width="200"
+      height="200"
+    />
+
+    <h2>Employee Details</h2>
+  </div>
+</template>
+
+<style scoped>
+.employee-image {
+  width: 200px;
+  height: 200px;
+  object-fit: cover;
+}
+</style>
+```
+
+Explanation:
+
+- The browser knows the image dimensions before downloading it.
+- It reserves the required space.
+- Other elements do not need to move when the image loads.
+- This reduces unexpected layout shifts.
+
+For dynamic content, reserve space with a skeleton or a container with an appropriate minimum height.
+
+## **Exercise E: Observe long tasks**
+
+A long task occupies the main thread for more than 50 milliseconds.
+
+Implementation:
+
+```
+export function observeLongTasks() {
+  if (!('PerformanceObserver' in window)) {
+    console.log('PerformanceObserver unavailable')
+    return
+  }
+
+  try {
+    const observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        console.log(
+          'Long task duration:',
+          entry.duration,
+          'ms'
+        )
+
+        console.log(
+          'Start time:',
+          entry.startTime
+        )
+      }
+    })
+
+    observer.observe({
+      type: 'longtask',
+      buffered: true
+    })
+
+    return observer
+  } catch (error) {
+    console.error(
+      'Long task monitoring unavailable',
+      error
+    )
+  }
+}
+```
+
+Usage:
+
+```
+const observer = observeLongTasks()
+```
+
+Explanation:
+
+- `PerformanceObserver` listens for performance entries.
+- `list.getEntries()` returns recorded entries.
+- `entry.duration` gives the task duration.
+- `entry.startTime` gives its start time relative to the performance timeline.
+- The support check and try/catch handle unsupported observation.
+
+In a Vue component, disconnect the observer during cleanup:
+
+```
+import {
+  onMounted,
+  onBeforeUnmount
+} from 'vue'
+
+let observer: PerformanceObserver | undefined
+
+onMounted(() => {
+  observer = observeLongTasks()
+})
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+})
+```
+
+This prevents unnecessary observation after the component is destroyed.
+
+## **Exercise F: Vue integration with web-vitals**
+
+Install the package:
+
+```
+npm install web-vitals
+```
+
+Create:
+
+`src/utils/performance.ts`
+
+```
+import {
+  onCLS,
+  onINP,
+  onLCP,
+  type Metric
+} from 'web-vitals'
+
+async function sendMetric(metric: Metric) {
+  try {
+    await fetch('/api/performance-metrics', {
+      method: 'POST',
+
+      headers: {
+        'Content-Type': 'application/json'
+      },
+
+      body: JSON.stringify({
+        name: metric.name,
+        value: metric.value,
+        rating: metric.rating,
+        id: metric.id,
+        navigationType: metric.navigationType
+      }),
+
+      keepalive: true
+    })
+  } catch (error) {
+    console.error(
+      'Failed to send performance metric',
+      error
+    )
+  }
+}
+
+export function reportWebVitals() {
+  onCLS(sendMetric)
+  onINP(sendMetric)
+  onLCP(sendMetric)
+}
+```
+
+Call it from `src/main.ts`:
+
+```
+import { createApp } from 'vue'
+import App from './App.vue'
+
+import { reportWebVitals } from './utils/performance'
+
+const app = createApp(App)
+
+app.mount('#app')
+
+reportWebVitals()
+```
+
+Why call it from `main.ts`?
+
+- It starts monitoring once for the application.
+- It avoids registering duplicate observers in multiple components.
+- It measures the application across route changes.
+- It provides a central place to configure telemetry.
+
+Important production considerations:
+
+- Only report metrics in the intended production environment.
+- Protect the backend endpoint against abuse.
+- Avoid sending employee names, salaries, or other confidential information.
+- Ensure telemetry failures do not interrupt application functionality.
+- Consider batching and retry policies.
+
+## **Exercise G: Lighthouse vs Real User Monitoring**
+
+| Lighthouse                          | Real User Monitoring          |
+| ----------------------------------- | ----------------------------- |
+| Lab-based testing                   | Actual user measurements      |
+| Controlled test environment         | Real devices and networks     |
+| Helps reproduce performance issues  | Shows actual user experience  |
+| Useful during development           | Useful after deployment       |
+| Provides diagnostic recommendations | Provides trends across visits |
+
+Why doesn't a good Lighthouse score guarantee a good experience for every user?
+
+Lighthouse runs tests under particular conditions.
+
+Real users have different:
+
+- Network speeds.
+- Devices.
+- Browser versions.
+- CPU capabilities.
+- Geographic locations.
+- Application states.
+- Interaction patterns.
+
+Example:
+
+Your dashboard receives a Lighthouse performance score of 95 on a powerful development laptop.
+
+However, a user on a low-end mobile device with a slow network experiences:
+
+- An LCP of 5 seconds.
+- An INP of 600 milliseconds.
+- A delayed employee table.
+
+The Lighthouse result does not represent every user's experience.
+
+Therefore, use both:
+
+- Lighthouse to identify and reproduce problems.
+- RUM to understand actual production performance.
+
+## **Exercise H: Interview answer**
+
+Question: How would you investigate and improve performance in a production Vue 3 Employee Management System?
+
+Answer:
+
+"I would first measure the application's performance instead of making random optimizations.
+
+I would start with Core Web Vitals.
+
+- LCP helps identify slow loading of the main dashboard content.
+- INP helps identify slow interactions such as employee search, filtering, and form submissions.
+- CLS helps identify unexpected layout shifts.
+
+I would use Chrome DevTools Performance to inspect JavaScript execution, rendering, and long tasks.
+
+I would also use Vue DevTools to identify unnecessary component updates.
+
+For loading performance, I would optimize images, reduce unnecessary JavaScript, implement route-level code splitting, and improve API loading behavior.
+
+For interaction performance, I would optimize expensive calculations, use computed properties appropriately, apply pagination or virtual scrolling, and move suitable heavy computations to Web Workers.
+
+For visual stability, I would reserve space for images and dynamically loaded content.
+
+I would use Lighthouse during development and integrate the web-vitals library for Real User Monitoring in production.
+
+Finally, I would send performance metrics to a backend monitoring system, compare mobile and desktop results, and verify whether each optimization improves the actual user experience."
+
+Why this answer works:
+
+- Starts with measurement.
+- Covers all three Core Web Vitals.
+- Explains practical Vue optimization.
+- Includes browser debugging tools.
+- Includes production monitoring.
+- Shows a measurable improvement process.
+
+## **Knowledge assessment answers**
+
+## **Assessment key**
+
+**1. Which Core Web Vital measures loading performance?**
+
+**C. LCP**
+
+LCP measures when the largest eligible content element is rendered.
+
+**2. What is the good INP threshold?**
+
+**B. 200 ms or less**
+
+An INP of 200 milliseconds or less is considered good.
+
+**3. Which metric measures unexpected visual layout movement?**
+
+**D. CLS**
+
+CLS measures unexpected visual instability.
+
+**4. What is a long task?**
+
+**A. A main-thread task lasting more than 50 milliseconds**
+
+Long tasks can block the main thread and delay user interactions.
+
+**5. What does Real User Monitoring measure?**
+
+**B. Actual performance experienced by users**
+
+RUM collects performance data from real application visits.
+
+# **Frontend Observability and Production Error Monitoring in Vue 3**
+
+## **What is frontend observability?**
+
+Observability means understanding an application's internal behavior through the information it produces.
+
+Consider your Employee Management System.
+
+A manager reports:
+
+"The employee dashboard stopped working after I clicked the Edit button."
+
+You need to investigate:
+
+- Which page was open?
+- Which operation failed?
+- Was there a JavaScript error?
+- Did the backend return an error?
+- Which API request failed?
+- Which browser was being used?
+- Did other users experience the same issue?
+
+Without monitoring, you depend on the user's description.
+
+With observability, you collect technical evidence to investigate the problem.
+
+## **The three pillars of observability**
+
+**Logs**
+
+Records of individual events and errors.
+
+Example: Employee update failed with HTTP 500.
+
+**Metrics**
+
+Numerical measurements over time.
+
+Example: 8% of employee update requests failed.
+
+**Traces**
+
+Show how one request travels through systems.
+
+Example: Browser → API gateway → employee service → database.
+
+### **Logs**
+
+Logs record individual events.
+
+Example:
+
+```
+console.error('Employee update failed', {
+  employeeId: 101,
+  status: 500
+})
+```
+
+This is useful during development.
+
+In production, send structured logs to an appropriate monitoring system. Avoid exposing sensitive employee information.
+
+### **Metrics**
+
+Metrics help identify patterns.
+
+Examples:
+
+- Total JavaScript errors.
+- API failure percentage.
+- Average API response time.
+- Number of failed employee updates.
+- Error count by application version.
+
+Example:
+
+If 1000 API requests occur and 80 fail:
+
+Failure Rate = (80/1000) * 100 = 8%
+
+### **Traces**
+
+A trace follows a request across multiple services.
+
+**Employee update request**
+
+1. **Vue frontend**
+
+   Manager clicks Save.
+
+   12 ms
+2. **API gateway**
+
+   Receives and forwards request.
+
+   18 ms
+3. **Employee service**
+
+   Processes update.
+
+   450 ms
+4. **Database**
+
+   Database operation fails.
+
+   500 error
+
+Illustrative timings, not measured production data.
+
+Tracing helps locate where a request becomes slow or fails.
+
+## **Understand JavaScript errors**
+
+There are different ways JavaScript errors occur.
+
+### **Synchronous errors**
+
+A synchronous error happens while JavaScript executes a statement.
+
+```
+function updateEmployee() {
+  throw new Error('Unable to update employee')
+}
+
+updateEmployee()
+```
+
+If no error handler catches it, the operation fails and the error propagates.
+
+Handle it:
+
+```
+try {
+  updateEmployee()
+} catch (error) {
+  console.error('Update failed:', error)
+}
+```
+
+### **Promise rejections**
+
+An asynchronous operation might reject.
+
+```
+async function fetchEmployees() {
+  const response = await fetch('/api/employees')
+
+  if (!response.ok) {
+    throw new Error(
+      `Request failed: ${response.status}`
+    )
+  }
+
+  return response.json()
+}
+```
+
+Handle it:
+
+```
+try {
+  const employees = await fetchEmployees()
+  console.log(employees)
+} catch (error) {
+  console.error('Employee request failed', error)
+}
+```
+
+Important distinction:
+
+`fetch()` rejects for network-level failures. HTTP responses such as 404 and 500 do not automatically reject. Check `response.ok`.
+
+## **Capture global JavaScript errors**
+
+The browser exposes a global `error` event.
+
+```
+window.addEventListener('error', event => {
+  console.error('Global JavaScript error:', {
+    message: event.message,
+    filename: event.filename,
+    line: event.lineno,
+    column: event.colno
+  })
+})
+```
+
+This helps capture uncaught errors.
+
+However, it does not replace local error handling.
+
+## **Capture unhandled promise rejections**
+
+The browser exposes `unhandledrejection`.
+
+```
+window.addEventListener(
+  'unhandledrejection',
+  event => {
+    console.error(
+      'Unhandled promise rejection:',
+      event.reason
+    )
+  }
+)
+```
+
+Example:
+
+```
+Promise.reject(
+  new Error('Employee API failed')
+)
+```
+
+If no rejection handler handles the promise, the global event is triggered.
+
+Do not use global handlers as a substitute for handling expected API failures.
+
+## **Vue error handling**
+
+Vue provides `onErrorCaptured()` for errors from descendant components during Vue-managed operations.
+
+Example:
+
+```
+<script setup lang="ts">
+import { onErrorCaptured, ref } from 'vue'
+
+const hasError = ref(false)
+
+onErrorCaptured((error, instance, info) => {
+  console.error('Component error:', {
+    error,
+    component: instance,
+    info
+  })
+
+  hasError.value = true
+
+  return false
+})
+</script>
+
+<template>
+  <div v-if="hasError">
+    Something went wrong.
+  </div>
+
+  <slot v-else />
+</template>
+```
+
+This is a basic error boundary pattern.
+
+Remember:
+
+- It catches errors from descendant components during Vue-managed operations.
+- It does not automatically catch every error in arbitrary timers or asynchronous callbacks.
+- API calls still need local error handling.
+- Returning `false` stops further propagation through Vue's error-handling chain.
+
+You studied this in Day 51. Today, we connect error handling to production monitoring.
+
+## **Configure Vue's global error handler**
+
+Vue provides `app.config.errorHandler`.
+
+In `main.ts`:
+
+```
+import { createApp } from 'vue'
+import App from './App.vue'
+
+const app = createApp(App)
+
+app.config.errorHandler = (
+  error,
+  instance,
+  info
+) => {
+  console.error('Vue application error:', {
+    error,
+    component: instance,
+    info
+  })
+}
+
+app.mount('#app')
+```
+
+This provides a central location for handling errors captured by Vue's error system.
+
+In production, forward appropriate errors to your monitoring service.
+
+## **Monitor API failures with Axios**
+
+You already studied Axios interceptors. Now use them for centralized monitoring.
+
+Example:
+
+```
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: '/api'
+})
+
+api.interceptors.response.use(
+  response => response,
+
+  error => {
+    console.error('API failure:', {
+      url: error.config?.url,
+      method: error.config?.method,
+      status: error.response?.status,
+      message: error.message
+    })
+
+    return Promise.reject(error)
+  }
+)
+
+export default api
+```
+
+Why use an interceptor?
+
+- Centralizes API failure logging.
+- Avoids repeating identical logging code in every component.
+- Captures request details.
+- Supports consistent error monitoring.
+
+Do not log authorization headers, passwords, access tokens, or confidential employee records.
+
+## **What is a correlation ID?**
+
+A correlation ID is a unique identifier used to connect related events across systems.
+
+Example:
+
+A manager updates employee 101.
+
+The frontend generates or receives a request ID:
+
+```
+const requestId = crypto.randomUUID()
+```
+
+Send it with the API request:
+
+```
+await api.put(
+  '/employees/101',
+  {
+    department: 'Engineering'
+  },
+  {
+    headers: {
+      'X-Request-ID': requestId
+    }
+  }
+)
+```
+
+The backend should:
+
+- Read the request ID.
+- Include it in its logs.
+- Pass it to downstream services where appropriate.
+- Return it in the response.
+
+If the request fails, the frontend and backend teams search for the same ID.
+
+Important: A request ID is for correlation, not authentication or authorization. The backend should validate its format and apply its own tracing policy.
+
+## **Integrate Sentry with Vue 3**
+
+Sentry is a production error monitoring platform.
+
+It helps teams:
+
+- Capture JavaScript errors.
+- Capture Vue component errors.
+- View stack traces.
+- Track error frequency.
+- Identify affected application versions.
+- Inspect browser and device information.
+- Group similar errors.
+
+### **Install**
+
+```
+npm install @sentry/vue
+```
+
+### **Configure in main.ts**
+
+```
+import { createApp } from 'vue'
+import * as Sentry from '@sentry/vue'
+
+import App from './App.vue'
+import router from './router'
+
+const app = createApp(App)
+
+if (import.meta.env.PROD) {
+  Sentry.init({
+    app,
+
+    dsn: import.meta.env.VITE_SENTRY_DSN,
+
+    environment: import.meta.env.MODE,
+
+    integrations: [
+      Sentry.browserTracingIntegration({
+        router
+      })
+    ],
+
+    tracesSampleRate: 0.1
+  })
+}
+
+app.use(router)
+
+app.mount('#app')
+```
+
+Explanation:
+
+- `Sentry.init()` initializes monitoring.
+- `app` connects Sentry to Vue.
+- `dsn` identifies your Sentry project.
+- `environment` identifies development, staging, or production.
+- `browserTracingIntegration()` supports browser and route tracing.
+- `tracesSampleRate: 0.1` samples approximately 10% of eligible transactions.
+
+Sampling is a trade-off between monitoring coverage and event volume.
+
+### **Understand source maps**
+
+Production JavaScript is often bundled and minified.
+
+Original code:
+
+```
+function updateEmployee() {
+  throw new Error('Update failed')
+}
+```
+
+Minified production code might look like:
+
+```
+function a(){throw Error("Update failed")}
+```
+
+A stack trace pointing to minified code is harder to debug.
+
+Source maps connect generated code to the original source.
+
+Example:
+
+Without source maps:
+
+```
+assets/index-a8f21.js:1:15320
+```
+
+With correctly uploaded source maps:
+
+```
+src/views/EmployeeDetails.vue:42
+```
+
+Production source-map handling:
+
+- Generate source maps during the build.
+- Upload them to your monitoring provider.
+- Associate them with the correct release.
+- Avoid publicly exposing source maps if your organization's security policy prohibits it.
+- Ensure the release and artifact identifiers match.
+
+## **Build a reusable error reporting utility**
+
+Create `src/utils/errorReporter.ts`.
+
+```
+import * as Sentry from '@sentry/vue'
+
+export function reportError(
+  error: unknown,
+  context?: Record<string, unknown>
+) {
+  if (import.meta.env.PROD) {
+    Sentry.captureException(error, {
+      extra: context
+    })
+  } else {
+    console.error(
+      'Application error:',
+      error,
+      context
+    )
+  }
+}
+```
+
+Use it in a Vue component:
+
+```
+<script setup lang="ts">
+import { ref } from 'vue'
+import api from '@/services/api'
+import { reportError } from '@/utils/errorReporter'
+
+const loading = ref(false)
+const errorMessage = ref('')
+
+async function updateEmployee() {
+  loading.value = true
+  errorMessage.value = ''
+
+  try {
+    await api.put('/employees/101', {
+      department: 'Engineering'
+    })
+  } catch (error) {
+    reportError(error, {
+      operation: 'updateEmployee',
+      employeeId: 101
+    })
+
+    errorMessage.value =
+      'Unable to update employee.'
+  } finally {
+    loading.value = false
+  }
+}
+</script>
+
+<template>
+  <button
+    :disabled="loading"
+    @click="updateEmployee"
+  >
+    {{ loading ? 'Saving...' : 'Save' }}
+  </button>
+
+  <p v-if="errorMessage">
+    {{ errorMessage }}
+  </p>
+</template>
+```
+
+For production, review the context you attach. Do not send employee IDs or other identifiers unless your organization's data policy permits them. Prefer non-identifying operation context.
+
+## **Production monitoring workflow**
+
+**Example: Employee update failure**
+
+1. **User reports a problem**
+
+   The Save button fails.
+2. **Frontend captures the error**
+
+   Sentry records the exception and release information.
+3. **Developer investigates**
+
+   Checks stack trace, API status, browser and request ID.
+4. **Root cause identified**
+
+   The employee service returns an unexpected error.
+5. **Fix and verify**
+
+   Fix the issue, test it, and deploy a new release.
+
+## **Workplace ticket**
+
+Employee Management System
+
+Ticket: OBS-120, Implement frontend production error monitoring.
+
+Requirements:
+
+- Capture Vue component errors.
+- Capture unhandled JavaScript errors.
+- Capture unhandled promise rejections.
+- Monitor Axios request failures.
+- Add correlation IDs to API requests.
+- Integrate Sentry.
+- Configure production environment and release information.
+- Upload source maps securely.
+- Avoid collecting sensitive employee information.
+
+Expected result: Developers can identify, investigate, and resolve production frontend failures using reliable technical evidence.
+
+## **Practical exercises**
+
+### **Exercise A: Observability fundamentals**
+
+Explain:
+
+- What frontend observability means.
+- What logs measure.
+- What metrics measure.
+- What traces measure.
+- How the three work together.
+
+### **Exercise B: Global errors**
+
+Write JavaScript code to capture:
+
+- Uncaught JavaScript errors.
+- Unhandled promise rejections.
+
+Explain what each event provides.
+
+### **Exercise C: Vue error handling**
+
+Create a Vue error boundary using `onErrorCaptured()`.
+
+Requirements:
+
+- Display fallback UI.
+- Log the error.
+- Explain what returning `false` does.
+- Explain why API errors still need local handling.
+
+### **Exercise D: Axios monitoring**
+
+Create an Axios response interceptor.
+
+Capture:
+
+- Request URL.
+- HTTP method.
+- Response status.
+- Error message.
+
+Make sure the original error still propagates to the caller.
+
+### **Exercise E: Correlation IDs**
+
+Generate a unique request ID and send it using `X-Request-ID`.
+
+Explain how frontend and backend developers use the ID to investigate a failed request.
+
+### **Exercise F: Sentry integration**
+
+Install Sentry and configure it in a Vue 3 application.
+
+Explain:
+
+- DSN.
+- Environment.
+- Browser tracing integration.
+- Trace sampling.
+- Error capture.
+
+### **Exercise G: Source maps**
+
+Explain why production source maps help debugging.
+
+Compare stack traces with and without source maps.
+
+Explain why source maps must be associated with the correct release.
+
+### **Exercise H: Interview question**
+
+A production user reports that employee updates sometimes fail.
+
+Explain how you would investigate the issue using:
+
+- Vue error handling.
+- Axios interceptors.
+- Sentry.
+- Correlation IDs.
+- Backend logs.
+- Source maps.
+
+## **Knowledge assessment**
+
+**Assessment**
+
+**1. What are the three pillars of observability?**
+
+HTML, CSS and JavaScript
+
+Logs, metrics and traces
+
+LCP, INP and CLS
+
+Vue, Pinia and Router
+
+**2. Which browser event captures an unhandled promise rejection?**
+
+error
+
+load
+
+unhandledrejection
+
+DOMContentLoaded
+
+**3. What does Vue onErrorCaptured() handle?**
+
+Every backend database error
+
+Errors from descendant components during Vue-managed operations
+
+Every browser network failure
+
+All errors from every timer callback
+
+**4. What is the main purpose of a correlation ID?**
+
+Authenticate the user
+
+Encrypt API responses
+
+Connect related events across systems
+
+Improve image loading
+
+**5. Why do production applications use source maps?**
+
+To translate minified code locations to original source locations
+
+To encrypt JavaScript files
+
+To replace API interceptors
+
+To cache backend responses
+
+# **All Exercise and Assessment Answers**
+
+## **Exercise A: Observability fundamentals**
+
+Frontend observability means collecting and analyzing information about an application's behavior so developers can understand problems in production.
+
+It has three pillars.
+
+Logs
+
+- Record individual events.
+- Help identify what happened.
+- Include error messages, timestamps, and relevant context.
+
+Example:
+
+```
+console.error('Employee update failed', {
+  status: 500,
+  operation: 'updateEmployee'
+})
+```
+
+Metrics
+
+- Provide numerical measurements.
+- Help identify trends and patterns.
+- Show how frequently problems occur.
+
+Examples:
+
+- 100 JavaScript errors per hour.
+- 8% API failure rate.
+- Average API response time of 450 ms.
+
+Traces
+
+- Follow a request across multiple services.
+- Show where time is spent.
+- Help identify the source of failures.
+
+Example:
+
+```
+Vue frontend
+    ↓
+API gateway
+    ↓
+Employee service
+    ↓
+Database
+```
+
+How do they work together?
+
+Suppose an employee update fails.
+
+- Logs show the error message.
+- Metrics show how often employee updates fail.
+- Traces identify which backend service caused the failure.
+
+Together, they help developers investigate production problems.
+
+## **Exercise B: Capture global JavaScript errors**
+
+There are two important browser events.
+
+### **Capture uncaught JavaScript errors**
+
+```
+window.addEventListener('error', event => {
+  console.error('JavaScript error:', {
+    message: event.message,
+    filename: event.filename,
+    line: event.lineno,
+    column: event.colno,
+    error: event.error
+  })
+})
+```
+
+Explanation:
+
+- `message` contains the error message.
+- `filename` identifies the script file.
+- `lineno` identifies the line.
+- `colno` identifies the column.
+- `error` provides the associated error object when available.
+
+### **Capture unhandled promise rejections**
+
+```
+window.addEventListener(
+  'unhandledrejection',
+  event => {
+    console.error(
+      'Unhandled promise rejection:',
+      event.reason
+    )
+  }
+)
+```
+
+Explanation:
+
+- `unhandledrejection` fires when a promise rejection has no rejection handler.
+- `event.reason` contains the rejection reason.
+- It helps identify asynchronous errors that were not handled.
+
+Important distinction:
+
+| Event                | Purpose                               |
+| -------------------- | ------------------------------------- |
+| `error`              | Captures uncaught JavaScript errors   |
+| `unhandledrejection` | Captures unhandled promise rejections |
+
+These global handlers are useful as a safety net. Handle expected errors locally whenever possible.
+
+## **Exercise C: Vue error boundary**
+
+Create `ErrorBoundary.vue`.
+
+```
+<script setup lang="ts">
+import { onErrorCaptured, ref } from 'vue'
+
+const hasError = ref(false)
+const errorMessage = ref('')
+
+onErrorCaptured((error, instance, info) => {
+  hasError.value = true
+
+  errorMessage.value = 'Something went wrong.'
+
+  console.error('Component error:', {
+    error,
+    component: instance,
+    info
+  })
+
+  return false
+})
+</script>
+
+<template>
+  <div v-if="hasError">
+    <h2>Something went wrong</h2>
+
+    <p>{{ errorMessage }}</p>
+
+    <button @click="hasError = false">
+      Try Again
+    </button>
+  </div>
+
+  <slot v-else />
+</template>
+```
+
+Usage:
+
+```
+<script setup lang="ts">
+import ErrorBoundary from '@/components/ErrorBoundary.vue'
+import EmployeeList from '@/components/EmployeeList.vue'
+</script>
+
+<template>
+  <ErrorBoundary>
+    <EmployeeList />
+  </ErrorBoundary>
+</template>
+```
+
+Explanation:
+
+- `onErrorCaptured()` captures eligible errors from descendant components.
+- `hasError` controls fallback UI.
+- `errorMessage` displays a user-friendly message.
+- `return false` stops further propagation through Vue's error-handling chain.
+
+Important: Setting `hasError` back to `false` does not automatically repair the failing component. A proper retry might require remounting the component after resolving the underlying problem.
+
+Why do API errors need local handling?
+
+Vue's error boundary does not replace API error handling.
+
+For example:
+
+```
+async function loadEmployees() {
+  try {
+    const response = await api.get('/employees')
+
+    employees.value = response.data
+  } catch (error) {
+    reportError(error, {
+      operation: 'loadEmployees'
+    })
+
+    errorMessage.value =
+      'Unable to load employees.'
+  }
+}
+```
+
+This handles the failed API operation and displays an appropriate message.
+
+## **Exercise D: Axios response interceptor**
+
+Create `src/services/api.ts`.
+
+```
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: '/api',
+  timeout: 10000
+})
+
+api.interceptors.response.use(
+  response => {
+    return response
+  },
+
+  error => {
+    console.error('API request failed:', {
+      url: error.config?.url,
+      method: error.config?.method,
+      status: error.response?.status,
+      message: error.message
+    })
+
+    return Promise.reject(error)
+  }
+)
+
+export default api
+```
+
+Explanation:
+
+- `axios.create()` creates a reusable Axios instance.
+- The successful response handler returns the response.
+- The error handler captures request information.
+- `error.config?.url` identifies the request URL.
+- `error.config?.method` identifies the HTTP method.
+- `error.response?.status` identifies the HTTP status.
+- `Promise.reject(error)` forwards the original error to the calling component.
+
+Why return `Promise.reject(error)`?
+
+Without it, the error-handling flow changes. The component might not receive the original rejection as expected.
+
+Example usage:
+
+```
+try {
+  await api.put('/employees/101', {
+    department: 'Engineering'
+  })
+} catch (error) {
+  console.error('Update failed in component:', error)
+}
+```
+
+Security note: Never log authorization headers, passwords, access tokens, or confidential employee information.
+
+## **Exercise E: Correlation IDs**
+
+A correlation ID connects related events across frontend and backend systems.
+
+Generate an ID:
+
+```
+const requestId = crypto.randomUUID()
+```
+
+Send it with the request:
+
+```
+await api.put(
+  '/employees/101',
+  {
+    department: 'Engineering'
+  },
+  {
+    headers: {
+      'X-Request-ID': requestId
+    }
+  }
+)
+```
+
+Example:
+
+```
+Request ID:
+abc-123-xyz
+
+Frontend:
+Employee update started.
+
+API gateway:
+Request received.
+
+Employee service:
+Update operation started.
+
+Database:
+Update failed.
+
+Backend:
+Request failed with HTTP 500.
+```
+
+How do developers use it?
+
+1. Frontend sends the request ID.
+2. Backend records it in its logs.
+3. Downstream services propagate it.
+4. Developers search using the same ID.
+5. They connect the frontend error to the backend failure.
+
+Important:
+
+A correlation ID is not an authentication token. The backend must still authenticate and authorize the request.
+
+For production systems, the backend should own or validate the tracing context. Do not blindly trust arbitrary client-provided identifiers.
+
+## **Exercise F: Sentry integration**
+
+### **Install Sentry**
+
+```
+npm install @sentry/vue
+```
+
+### **Configure Sentry**
+
+In `src/main.ts`:
+
+```
+import { createApp } from 'vue'
+import * as Sentry from '@sentry/vue'
+
+import App from './App.vue'
+import router from './router'
+
+const app = createApp(App)
+
+if (import.meta.env.PROD) {
+  Sentry.init({
+    app,
+
+    dsn: import.meta.env.VITE_SENTRY_DSN,
+
+    environment: import.meta.env.MODE,
+
+    integrations: [
+      Sentry.browserTracingIntegration({
+        router
+      })
+    ],
+
+    tracesSampleRate: 0.1
+  })
+}
+
+app.use(router)
+
+app.mount('#app')
+```
+
+### **Understand each configuration**
+
+DSN
+
+DSN stands for Data Source Name.
+
+It identifies the Sentry project where events are sent.
+
+Environment
+
+Identifies where the application runs.
+
+Examples:
+
+- Development.
+- Staging.
+- Production.
+
+Browser tracing integration
+
+Collects browser performance and navigation tracing information supported by the integration.
+
+Trace sampling
+
+```
+tracesSampleRate: 0.1
+```
+
+This samples approximately 10% of eligible transactions.
+
+Error capture
+
+You can capture an exception manually:
+
+```
+try {
+  await api.get('/employees')
+} catch (error) {
+  Sentry.captureException(error)
+
+  throw error
+}
+```
+
+Sentry also integrates with Vue's error handling when initialized with the application.
+
+Production considerations:
+
+- Keep the DSN in environment configuration.
+- Configure release information.
+- Choose sampling rates based on monitoring needs.
+- Review data collection and privacy settings.
+- Avoid sending confidential employee information.
+
+## **Exercise G: Source maps**
+
+Source maps connect generated JavaScript to the original source code.
+
+During production builds, tools such as Vite bundle and minify JavaScript.
+
+Original code:
+
+```
+function updateEmployee() {
+  throw new Error('Update failed')
+}
+```
+
+Minified output:
+
+```
+function a(){throw Error("Update failed")}
+```
+
+Without source maps:
+
+```
+assets/index-a8f21.js:1:15320
+```
+
+With source maps:
+
+```
+src/views/EmployeeDetails.vue:42
+```
+
+Why are source maps useful?
+
+- They make production stack traces easier to understand.
+- They identify the original source file.
+- They help locate the failing function and line.
+- They reduce debugging time.
+
+Why must source maps match the correct release?
+
+Suppose version 1 and version 2 contain different code.
+
+If you upload version 1 source maps for version 2 JavaScript, the monitoring tool might display incorrect source locations.
+
+Therefore:
+
+- Generate source maps for the production build.
+- Upload the correct maps.
+- Associate them with the corresponding release.
+- Keep release identifiers consistent.
+- Follow your organization's policy for public source-map exposure.
+
+Vite configuration example:
+
+```
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig({
+  plugins: [vue()],
+
+  build: {
+    sourcemap: true
+  }
+})
+```
+
+For private source maps, configure your build and monitoring upload process so maps are uploaded to the monitoring provider without being publicly deployed.
+
+## **Exercise H: Production interview answer**
+
+Question: A production user reports that employee updates sometimes fail. How would you investigate the issue?
+
+Answer:
+
+"I would first reproduce the issue if possible and check the frontend monitoring dashboard.
+
+I would use Vue's error handling and Sentry to identify JavaScript errors and component failures.
+
+Next, I would inspect the Axios interceptor logs to identify the failed API endpoint, HTTP method, status code, and error message.
+
+I would check the correlation ID to connect the frontend request with backend logs.
+
+If the backend also reports an error, I would work with the backend team to identify the failing service or database operation.
+
+I would use source maps to identify the original source file and line number from the production stack trace.
+
+After identifying the root cause, I would fix it, add appropriate tests, verify the behavior in staging, and deploy the fix.
+
+Finally, I would monitor the error rate after deployment to confirm that the problem has been resolved."
+
+### **What the interviewer expects**
+
+| Area               | What you should explain           |
+| ------------------ | --------------------------------- |
+| Vue error handling | Capture component errors          |
+| Axios              | Monitor failed API requests       |
+| Sentry             | Track production exceptions       |
+| Correlation IDs    | Connect frontend and backend logs |
+| Backend logs       | Identify server-side failures     |
+| Source maps        | Debug original source code        |
+| Verification       | Confirm the fix after deployment  |
+
+## **Knowledge assessment answers**
+
+## **Assessment key**
+
+**1. What are the three pillars of observability?**
+
+**B. Logs, metrics and traces**
+
+Logs record events, metrics measure behavior, and traces follow requests across systems.
+
+**2. Which browser event captures an unhandled promise rejection?**
+
+**C. unhandledrejection**
+
+This event fires when a promise rejection has no rejection handler.
+
+**3. What does Vue onErrorCaptured() handle?**
+
+**B. Errors from descendant components during Vue-managed operations**
+
+It captures eligible errors from descendant components during Vue-managed operations.
+
+**4. What is the main purpose of a correlation ID?**
+
+**C. Connect related events across systems**
+
+It helps developers connect frontend and backend logs for the same request.
+
+**5. Why do production applications use source maps?**
+
+**A. Translate minified code locations to original source locations**
+
+Source maps help monitoring tools map generated production code to original source files.
+
+# **Advanced JavaScript Interview Problem-Solving**
+
+Today's focus is writing JavaScript independently, recognizing problem-solving patterns, and explaining your approach in interviews.
+
+You already studied JavaScript fundamentals and DSA. Today we will apply them to realistic interview problems.
+
+## **Learning goals**
+
+- Recognize common problem-solving patterns.
+- Solve array and string problems.
+- Understand frequency counters.
+- Apply two pointers.
+- Apply sliding window.
+- Use hash maps and sets.
+- Understand time and space complexity.
+- Explain your solution during interviews.
+
+## **Recognizing the right technique**
+
+When you read a coding problem, first identify what it asks you to do.
+
+| Problem requirement                          | Technique to consider       |
+| -------------------------------------------- | --------------------------- |
+| Find an element using a target or complement | Hash Map                    |
+| Find a pair in a sorted array                | Two Pointers                |
+| Find a contiguous subarray or substring      | Sliding Window              |
+| Count occurrences or compare frequencies     | Frequency Counter           |
+| Remove duplicates or check membership        | Set                         |
+| Find maximum/minimum in a range              | Sliding Window or traversal |
+| Match opening and closing symbols            | Stack                       |
+| Search in sorted data                        | Binary Search               |
+
+Do not select a technique based only on keywords. Check the input conditions and required output.
+
+## **Hash Map pattern**
+
+Use a hash map when you need to remember previously encountered values and retrieve information quickly.
+
+### **Problem: Two Sum**
+
+LeetCode 1.
+
+Given an array of integers and a target, return the indices of two numbers whose sum equals the target.
+
+Example:
+
+```
+nums = [2, 7, 11, 15]
+target = 9
+```
+
+Expected output:
+
+```
+[0, 1]
+```
+
+### **How to recognize the pattern**
+
+Ask yourself:
+
+- Do I need to find two values?
+- Does their sum need to equal a target?
+- Can I check whether the required complement has already appeared?
+
+The required complement is:
+
+complement = target - currentValue
+
+For example:
+
+- Current value = 2.
+- Target = 9.
+- Required complement = 7.
+
+We store previously seen values in a Map.
+
+### **Solution**
+
+```
+function twoSum(nums, target) {
+  const seen = new Map()
+
+  for (let i = 0; i < nums.length; i++) {
+    const complement = target - nums[i]
+
+    if (seen.has(complement)) {
+      return [seen.get(complement), i]
+    }
+
+    seen.set(nums[i], i)
+  }
+
+  return []
+}
+
+console.log(twoSum([2, 7, 11, 15], 9))
+```
+
+Output:
+
+```
+[0, 1]
+```
+
+### **Complexity**
+
+- Time: O(n), on average.
+- Space: O(n).
+
+Why?
+
+- We traverse the array once.
+- Map lookup and insertion take O(1) on average.
+- In the worst case, the Map stores up to n elements.
+
+### **Interview follow-up**
+
+What happens if the array contains duplicates?
+
+Example:
+
+```
+nums = [3, 3]
+target = 6
+```
+
+Output:
+
+```
+[0, 1]
+```
+
+The solution works because we check the Map before storing the current value.
+
+## **Frequency Counter pattern**
+
+Use a frequency counter when you need to count how often values appear.
+
+### **Problem: Valid Anagram**
+
+LeetCode 242.
+
+Given two strings, determine whether one string is an anagram of the other.
+
+An anagram contains exactly the same characters with the same frequencies, in a different order.
+
+Example:
+
+```
+s = "listen"
+t = "silent"
+```
+
+Output:
+
+```
+true
+```
+
+### **How to recognize the pattern**
+
+Ask yourself:
+
+- Do both strings need the same characters?
+- Does the order not matter?
+- Do character counts matter?
+
+This suggests a frequency counter.
+
+### **Solution**
+
+```
+function isAnagram(s, t) {
+  if (s.length !== t.length) {
+    return false
+  }
+
+  const frequency = new Map()
+
+  for (const char of s) {
+    frequency.set(
+      char,
+      (frequency.get(char) || 0) + 1
+    )
+  }
+
+  for (const char of t) {
+    if (!frequency.has(char)) {
+      return false
+    }
+
+    frequency.set(
+      char,
+      frequency.get(char) - 1
+    )
+
+    if (frequency.get(char) < 0) {
+      return false
+    }
+  }
+
+  return true
+}
+
+console.log(isAnagram('listen', 'silent'))
+```
+
+Output:
+
+```
+true
+```
+
+Complexity:
+
+- Time: O(n).
+- Space: O(k), where k is the number of distinct characters.
+
+### **Interview follow-up**
+
+What happens here?
+
+```
+isAnagram('hello', 'world')
+```
+
+Output:
+
+```
+false
+```
+
+The strings contain different character frequencies.
+
+## **Two Pointers pattern**
+
+Use two pointers when you need to examine elements from two positions, often from opposite ends of an array or string.
+
+### **Problem: Valid Palindrome**
+
+LeetCode 125.
+
+Determine whether a string is a palindrome after converting letters to lowercase and ignoring non-alphanumeric characters.
+
+Example:
+
+```
+"A man, a plan, a canal: Panama"
+```
+
+Output:
+
+```
+true
+```
+
+### **How to recognize the pattern**
+
+Look for these conditions:
+
+- Compare the beginning and end.
+- Move inward.
+- Check whether matching elements are equal.
+
+This suggests two pointers.
+
+### **Solution**
+
+```
+function isPalindrome(s) {
+  let left = 0
+  let right = s.length - 1
+
+  while (left < right) {
+    if (!/[a-z0-9]/i.test(s[left])) {
+      left++
+      continue
+    }
+
+    if (!/[a-z0-9]/i.test(s[right])) {
+      right--
+      continue
+    }
+
+    if (
+      s[left].toLowerCase() !==
+      s[right].toLowerCase()
+    ) {
+      return false
+    }
+
+    left++
+    right--
+  }
+
+  return true
+}
+
+console.log(
+  isPalindrome('A man, a plan, a canal: Panama')
+)
+```
+
+Output:
+
+```
+true
+```
+
+Complexity:
+
+- Time: O(n).
+- Space: O(1).
+
+The solution uses two pointers without creating a cleaned copy of the string.
+
+## **Sliding Window pattern**
+
+Use sliding window when the problem asks about a contiguous section of an array or string.
+
+A contiguous section means the elements must appear next to each other.
+
+### **Problem: Maximum Average Subarray I**
+
+LeetCode 643.
+
+Given an integer array and an integer k, find the maximum average of any contiguous subarray of length k.
+
+Example:
+
+```
+nums = [1, 12, -5, -6, 50, 3]
+k = 4
+```
+
+The best window is:
+
+```
+[12, -5, -6, 50]
+```
+
+Sum:
+
+12 - 5 - 6 + 50 = 51 
+
+Average:
+
+51 / 4 = 12.75
+
+### **How to recognize the pattern**
+
+Ask yourself:
+
+- Does the problem require a contiguous subarray?
+- Is the window size fixed?
+- Do I need the maximum or minimum sum or average?
+
+This suggests fixed-size sliding window.
+
+### **Solution**
+
+```
+function findMaxAverage(nums, k) {
+  let windowSum = 0
+
+  for (let i = 0; i < k; i++) {
+    windowSum += nums[i]
+  }
+
+  let maxSum = windowSum
+
+  for (let i = k; i < nums.length; i++) {
+    windowSum += nums[i]
+    windowSum -= nums[i - k]
+
+    maxSum = Math.max(maxSum, windowSum)
+  }
+
+  return maxSum / k
+}
+
+console.log(
+  findMaxAverage([1, 12, -5, -6, 50, 3], 4)
+)
+```
+
+Output:
+
+```
+12.75
+```
+
+Complexity:
+
+- Time: O(n).
+- Space: O(1).
+
+Why?
+
+Instead of calculating every window from scratch, we remove the outgoing element and add the incoming element.
+
+## **Set pattern**
+
+Use a Set when you need to track unique values or check membership efficiently.
+
+### **Problem: Contains Duplicate**
+
+LeetCode 217.
+
+Given an array, return true if any value appears more than once.
+
+Example:
+
+```
+nums = [1, 2, 3, 1]
+```
+
+Output:
+
+```
+true
+```
+
+### **How to recognize the pattern**
+
+Ask yourself:
+
+- Do I need to check whether a value appeared before?
+- Do duplicates matter?
+- Do I only need unique values?
+
+This suggests a Set.
+
+### **Solution**
+
+```
+function containsDuplicate(nums) {
+  const seen = new Set()
+
+  for (const num of nums) {
+    if (seen.has(num)) {
+      return true
+    }
+
+    seen.add(num)
+  }
+
+  return false
+}
+
+console.log(containsDuplicate([1, 2, 3, 1]))
+```
+
+Output:
+
+```
+true
+```
+
+Complexity:
+
+- Time: O(n), on average.
+- Space: O(n).
+
+## **Understand the difference between the patterns**
+
+This is important for interviews.
+
+| Technique         | Main purpose                             | Example            |
+| ----------------- | ---------------------------------------- | ------------------ |
+| Hash Map          | Store value-to-information relationships | Two Sum            |
+| Frequency Counter | Count occurrences                        | Valid Anagram      |
+| Two Pointers      | Compare or process two positions         | Valid Palindrome   |
+| Sliding Window    | Process contiguous sections              | Maximum Average    |
+| Set               | Track unique values                      | Contains Duplicate |
+
+Remember:
+
+A Map and frequency counter are not entirely separate data structures. A frequency counter is a problem-solving pattern often implemented using a Map or object.
+
+## **Workplace application**
+
+Consider your Employee Management System.
+
+| Requirement                                  | Technique         |
+| -------------------------------------------- | ----------------- |
+| Find employee by employee ID                 | Map               |
+| Find duplicate email addresses               | Set               |
+| Count employees by department                | Frequency Counter |
+| Compare two sorted employee ID lists         | Two Pointers      |
+| Find the busiest consecutive five-day period | Sliding Window    |
+
+Example: Count employees by department.
+
+```
+const employees = [
+  { id: 1, department: 'IT' },
+  { id: 2, department: 'HR' },
+  { id: 3, department: 'IT' },
+  { id: 4, department: 'Finance' },
+  { id: 5, department: 'HR' }
+]
+
+function countDepartments(employees) {
+  const counts = new Map()
+
+  for (const employee of employees) {
+    const department = employee.department
+
+    counts.set(
+      department,
+      (counts.get(department) || 0) + 1
+    )
+  }
+
+  return Object.fromEntries(counts)
+}
+
+console.log(countDepartments(employees))
+```
+
+Output:
+
+```
+{
+  IT: 2,
+  HR: 2,
+  Finance: 1
+}
+```
+
+## **Practical exercises**
+
+Try these independently before checking the solutions.
+
+### **Exercise A: Two Sum**
+
+Given:
+
+```
+nums = [3, 2, 4]
+target = 6
+```
+
+- Identify the technique.
+- Return the two indices.
+- Explain why you selected the technique.
+- State time and space complexity.
+
+### **Exercise B: Frequency Counter**
+
+Given:
+
+```
+const fruits = [
+  'apple',
+  'banana',
+  'apple',
+  'orange',
+  'banana',
+  'apple'
+]
+```
+
+Count the frequency of each fruit.
+
+Expected output:
+
+```
+{
+  apple: 3,
+  banana: 2,
+  orange: 1
+}
+```
+
+### **Exercise C: Two Pointers**
+
+Given:
+
+```
+nums = [1, 2, 4, 6, 8, 9]
+target = 10
+```
+
+Find whether two numbers add up to the target.
+
+Return true or false.
+
+Assume the array is sorted.
+
+### **Exercise D: Sliding Window**
+
+Given:
+
+```
+nums = [2, 1, 5, 1, 3, 2]
+k = 3
+```
+
+Find the maximum sum of any contiguous subarray of size 3.
+
+### **Exercise E: Set**
+
+Given:
+
+```
+const emails = [
+  'a@test.com',
+  'b@test.com',
+  'a@test.com',
+  'c@test.com'
+]
+```
+
+Return an array containing only unique email addresses.
+
+### **Exercise F: Identify the technique**
+
+Choose the most suitable starting technique.
+
+1. Find two numbers whose difference equals a target.
+2. Count how many times each employee name appears.
+3. Find the longest substring without repeating characters.
+4. Check whether an array contains duplicates.
+5. Find two numbers in a sorted array that sum to a target.
+6. Find the maximum sum of a contiguous subarray of size five.
+
+For each, explain why.
+
+### **Exercise G: Complexity analysis**
+
+Analyze the time and space complexity.
+
+```
+function findDuplicates(nums) {
+  const seen = new Set()
+  const duplicates = new Set()
+
+  for (const num of nums) {
+    if (seen.has(num)) {
+      duplicates.add(num)
+    } else {
+      seen.add(num)
+    }
+  }
+
+  return [...duplicates]
+}
+```
+
+Explain why the solution uses two Sets.
+
+### **Exercise H: Interview problem**
+
+Given an array of employee salaries:
+
+```
+const salaries = [
+  30000,
+  45000,
+  30000,
+  60000,
+  45000,
+  80000
+]
+```
+
+Write a function that returns the second-largest distinct salary.
+
+Expected output:
+
+```
+60000
+```
+
+Explain your approach and complexity.
+
+## **Knowledge assessment**
+
+**1. Which technique is most suitable for finding two values that add up to a target in an unsorted array?**
+
+Sliding Window
+
+Hash Map
+
+Binary Search
+
+Stack
+
+**2. Which technique is commonly used to count character occurrences in a string?**
+
+Frequency Counter
+
+Two Pointers
+
+Sliding Window
+
+Binary Search
+
+**3. Which technique is especially useful for comparing values from opposite ends of an array?**
+
+Hash Map
+
+Set
+
+Two Pointers
+
+Queue
+
+**4. Which technique is suitable for finding the maximum sum of a fixed-size contiguous subarray?**
+
+Stack
+
+Sliding Window
+
+Binary Search
+
+Frequency Counter
+
+**5. What is the average time complexity of checking membership in a JavaScript Set?**
+
+O(n)
+
+O(log n)
+
+O(1)
+
+O(n²)
+
+# **All Exercise Answers**
+
+## **Exercise A: Two Sum**
+
+Input:
+
+```
+const nums = [3, 2, 4]
+const target = 6
+```
+
+Technique: Hash Map.
+
+Reason: We need to find two numbers whose sum equals the target. A Map stores previously visited numbers and their indices.
+
+Solution:
+
+```
+function twoSum(nums, target) {
+  const seen = new Map()
+
+  for (let i = 0; i < nums.length; i++) {
+    const complement = target - nums[i]
+
+    if (seen.has(complement)) {
+      return [seen.get(complement), i]
+    }
+
+    seen.set(nums[i], i)
+  }
+
+  return []
+}
+
+console.log(twoSum([3, 2, 4], 6))
+```
+
+Output:
+
+```
+[1, 2]
+```
+
+Explanation:
+
+- Index 0: value 3, complement 3. Not found. Store 3.
+- Index 1: value 2, complement 4. Not found. Store 2.
+- Index 2: value 4, complement 2. Found at index 1.
+- Return `[1, 2]`.
+
+Complexity:
+
+- Time: O(n).
+- Space: O(n).
+
+## **Exercise B: Frequency Counter**
+
+Input:
+
+```
+const fruits = [
+  'apple',
+  'banana',
+  'apple',
+  'orange',
+  'banana',
+  'apple'
+]
+```
+
+Technique: Frequency Counter using Map.
+
+Solution:
+
+```
+function countFruits(fruits) {
+  const counts = new Map()
+
+  for (const fruit of fruits) {
+    counts.set(
+      fruit,
+      (counts.get(fruit) || 0) + 1
+    )
+  }
+
+  return Object.fromEntries(counts)
+}
+
+console.log(countFruits(fruits))
+```
+
+Output:
+
+```
+{
+  apple: 3,
+  banana: 2,
+  orange: 1
+}
+```
+
+Explanation:
+
+Every time a fruit appears, its count increases by one.
+
+Complexity:
+
+- Time: O(n).
+- Space: O(k), where k is the number of distinct fruits.
+
+## **Exercise C: Two Pointers**
+
+Input:
+
+```
+const nums = [1, 2, 4, 6, 8, 9]
+const target = 10
+```
+
+Technique: Two Pointers.
+
+Reason: The array is sorted. Start at both ends and move according to the current sum.
+
+Solution:
+
+```
+function hasPair(nums, target) {
+  let left = 0
+  let right = nums.length - 1
+
+  while (left < right) {
+    const sum = nums[left] + nums[right]
+
+    if (sum === target) {
+      return true
+    }
+
+    if (sum < target) {
+      left++
+    } else {
+      right--
+    }
+  }
+
+  return false
+}
+
+console.log(hasPair([1, 2, 4, 6, 8, 9], 10))
+```
+
+Output:
+
+```
+true
+```
+
+Explanation:
+
+- 1 + 9 = 10.
+- The target is found immediately.
+
+Complexity:
+
+- Time: O(n).
+- Space: O(1).
+
+## **Exercise D: Sliding Window**
+
+Input:
+
+```
+const nums = [2, 1, 5, 1, 3, 2]
+const k = 3
+```
+
+Technique: Fixed-size Sliding Window.
+
+Solution:
+
+```
+function maxSubarraySum(nums, k) {
+  let windowSum = 0
+
+  for (let i = 0; i < k; i++) {
+    windowSum += nums[i]
+  }
+
+  let maxSum = windowSum
+
+  for (let i = k; i < nums.length; i++) {
+    windowSum += nums[i]
+    windowSum -= nums[i - k]
+
+    maxSum = Math.max(maxSum, windowSum)
+  }
+
+  return maxSum
+}
+
+console.log(maxSubarraySum([2, 1, 5, 1, 3, 2], 3))
+```
+
+Output:
+
+```
+9
+```
+
+Explanation:
+
+| Window    | Sum |
+| --------- | --- |
+| [2, 1, 5] | 8   |
+| [1, 5, 1] | 7   |
+| [5, 1, 3] | 9   |
+| [1, 3, 2] | 6   |
+
+Maximum sum = 9.
+
+Complexity:
+
+- Time: O(n).
+- Space: O(1).
+
+## **Exercise E: Set**
+
+Input:
+
+```
+const emails = [
+  'a@test.com',
+  'b@test.com',
+  'a@test.com',
+  'c@test.com'
+]
+```
+
+Technique: Set.
+
+Reason: We need unique values and do not need their occurrence counts.
+
+Solution:
+
+```
+function getUniqueEmails(emails) {
+  return [...new Set(emails)]
+}
+
+console.log(getUniqueEmails(emails))
+```
+
+Output:
+
+```
+[
+  'a@test.com',
+  'b@test.com',
+  'c@test.com'
+]
+```
+
+Explanation:
+
+- Set automatically removes duplicate values.
+- The spread operator converts the Set back into an array.
+- Original insertion order is preserved.
+
+Complexity:
+
+- Time: O(n), on average.
+- Space: O(n).
+
+## **Exercise F: Identify the technique**
+
+| Problem                                            | Technique                | Reason                                                         |
+| -------------------------------------------------- | ------------------------ | -------------------------------------------------------------- |
+| Find two numbers whose difference equals a target  | Hash Map                 | Store previously seen values and check the required difference |
+| Count occurrences of employee names                | Frequency Counter        | Track the count of each name                                   |
+| Longest substring without repeating characters     | Sliding Window + Set/Map | Maintain a changing contiguous substring without duplicates    |
+| Check whether an array contains duplicates         | Set                      | Track previously encountered values                            |
+| Two numbers in a sorted array that sum to a target | Two Pointers             | Move inward based on the sum                                   |
+| Maximum sum of contiguous subarray of size five    | Sliding Window           | Maintain a fixed-size window                                   |
+
+Important interview distinction:
+
+For the first problem, Hash Map is a useful starting technique for an unsorted array. If the array is sorted, two pointers might be more efficient.
+
+For the longest substring problem, use a variable-size sliding window rather than a fixed-size window.
+
+## **Exercise G: Complexity Analysis**
+
+Code:
+
+```
+function findDuplicates(nums) {
+  const seen = new Set()
+  const duplicates = new Set()
+
+  for (const num of nums) {
+    if (seen.has(num)) {
+      duplicates.add(num)
+    } else {
+      seen.add(num)
+    }
+  }
+
+  return [...duplicates]
+}
+```
+
+Technique: Set.
+
+Output example:
+
+```
+console.log(
+  findDuplicates([1, 2, 3, 2, 4, 1, 1])
+)
+```
+
+Output:
+
+```
+[2, 1]
+```
+
+Explanation:
+
+The function uses two Sets for different purposes.
+
+- `seen` stores every value encountered.
+- `duplicates` stores values encountered more than once.
+
+Walkthrough:
+
+| Number | Seen       | Duplicates |
+| ------ | ---------- | ---------- |
+| 1      | 1          | Empty      |
+| 2      | 1, 2       | Empty      |
+| 3      | 1, 2, 3    | Empty      |
+| 2      | 1, 2, 3    | 2          |
+| 4      | 1, 2, 3, 4 | 2          |
+| 1      | 1, 2, 3, 4 | 2, 1       |
+| 1      | 1, 2, 3, 4 | 2, 1       |
+
+Why two Sets?
+
+- The first Set identifies whether an element appeared before.
+- The second Set prevents the same duplicate from appearing multiple times in the result.
+
+Complexity:
+
+- Time: O(n), on average.
+- Space: O(n).
+
+## **Exercise H: Second-Largest Distinct Salary**
+
+Input:
+
+```
+const salaries = [
+  30000,
+  45000,
+  30000,
+  60000,
+  45000,
+  80000
+]
+```
+
+Expected output:
+
+```
+60000
+```
+
+Technique: Single Array Traversal.
+
+We need the two largest distinct values. We can track them without sorting.
+
+Solution:
+
+```
+function secondLargest(salaries) {
+  let largest = -Infinity
+  let secondLargest = -Infinity
+
+  for (const salary of salaries) {
+    if (salary > largest) {
+      secondLargest = largest
+      largest = salary
+    } else if (
+      salary < largest &&
+      salary > secondLargest
+    ) {
+      secondLargest = salary
+    }
+  }
+
+  return secondLargest === -Infinity
+    ? null
+    : secondLargest
+}
+
+console.log(secondLargest(salaries))
+```
+
+Output:
+
+```
+60000
+```
+
+Explanation:
+
+- 30000 becomes the largest.
+- 45000 becomes the largest. 30000 becomes second largest.
+- Duplicate 30000 is ignored.
+- 60000 becomes the largest. 45000 becomes second largest.
+- Duplicate 45000 is ignored.
+- 80000 becomes the largest. 60000 becomes second largest.
+
+Complexity:
+
+- Time: O(n).
+- Space: O(1).
+
+Important edge cases:
+
+```
+secondLargest([10, 10, 10]) // null
+secondLargest([10, 20])     // 10
+secondLargest([-5, -2, -9]) // -5
+```
+
+This solution handles negative values and duplicates.
+
+## **Assessment answers**
+
+| Question | Correct answer       | Explanation                                                       |
+| -------- | -------------------- | ----------------------------------------------------------------- |
+| 1        | B. Hash Map          | Stores previously seen values and checks complements efficiently. |
+| 2        | A. Frequency Counter | Counts how often each character or value appears.                 |
+| 3        | C. Two Pointers      | Processes two positions, often moving inward.                     |
+| 4        | B. Sliding Window    | Efficiently updates a contiguous fixed-size section.              |
+| 5        | C. O(1)              | Set membership checks take O(1) on average.                       |
+
+## **Final revision**
+
+- Target and complement: Hash Map.
+- Count occurrences: Frequency Counter.
+- Sorted array with pair comparison: Two Pointers.
+- Contiguous subarray or substring: Sliding Window.
+- Unique values or duplicate detection: Set.
+- Second-largest distinct value: Track largest and second largest in one traversal.
+
+# **Advanced Vue 3 Coding and Debugging**
+
+Today focuses on real Vue 3 workplace problems. You will practice identifying bugs, understanding why they happen, and writing the correct code.
+
+By the end, you should be able to debug common issues in components, reactivity, watchers, props, forms, and API calls.
+
+## **Component debugging**
+
+### **Problem: Child component changes a prop**
+
+Consider this child component:
+
+```
+<script setup>
+const props = defineProps({
+  employee: Object
+})
+
+function updateName() {
+  props.employee.name = 'Rahul'
+}
+</script>
+
+<template>
+  <button @click="updateName">
+    Update Name
+  </button>
+</template>
+```
+
+What is wrong?
+
+The child directly modifies an object received through props.
+
+Vue prevents direct reassignment of props, but nested properties of an object or array are not deeply readonly. So this nested mutation is technically possible, but it creates unclear ownership and makes debugging harder.
+
+Recommended approach: emit an event and let the parent update its state.
+
+Child:
+
+```
+<script setup>
+const props = defineProps({
+  employee: {
+    type: Object,
+    required: true
+  }
+})
+
+const emit = defineEmits(['update-name'])
+
+function updateName() {
+  emit('update-name', {
+    id: props.employee.id,
+    name: 'Rahul'
+  })
+}
+</script>
+
+<template>
+  <button @click="updateName">
+    Update Name
+  </button>
+</template>
+```
+
+Parent:
+
+```
+<script setup>
+import { ref } from 'vue'
+
+const employee = ref({
+  id: 1,
+  name: 'Usha'
+})
+
+function updateEmployeeName(payload) {
+  if (payload.id !== employee.value.id) return
+
+  employee.value.name = payload.name
+}
+</script>
+
+<template>
+  <EmployeeCard
+    :employee="employee"
+    @update-name="updateEmployeeName"
+  />
+</template>
+```
+
+Key interview point:
+
+The parent owns the state. The child communicates changes through events.
+
+## **Reactivity debugging**
+
+### **Problem: Destructuring a reactive object**
+
+Incorrect code:
+
+```
+import { reactive } from 'vue'
+
+const employee = reactive({
+  name: 'Usha',
+  department: 'IT'
+})
+
+const { name, department } = employee
+```
+
+Why is this a problem?
+
+The destructured variables are ordinary local values. They are not linked to the original reactive object's properties.
+
+If you later run:
+
+```
+employee.name = 'Rahul'
+```
+
+The local `name` variable remains `'Usha'`.
+
+Correct approach:
+
+```
+import { reactive, toRefs } from 'vue'
+
+const employee = reactive({
+  name: 'Usha',
+  department: 'IT'
+})
+
+const { name, department } = toRefs(employee)
+```
+
+Now `name` and `department` are refs connected to the original object.
+
+Use them in JavaScript with `.value`:
+
+```
+console.log(name.value)
+
+name.value = 'Rahul'
+```
+
+In a Vue template, refs are automatically unwrapped:
+
+```
+<template>
+  <p>{{ name }}</p>
+</template>
+```
+
+## **Computed property debugging**
+
+### **Problem: Using a method instead of computed**
+
+Incorrect approach:
+
+```
+<script setup>
+import { ref } from 'vue'
+
+const employees = ref([
+  { id: 1, name: 'Asha', active: true },
+  { id: 2, name: 'Ravi', active: false },
+  { id: 3, name: 'John', active: true }
+])
+
+function getActiveEmployees() {
+  console.log('Filtering employees')
+
+  return employees.value.filter(
+    employee => employee.active
+  )
+}
+</script>
+
+<template>
+  <div v-for="employee in getActiveEmployees()" :key="employee.id">
+    {{ employee.name }}
+  </div>
+</template>
+```
+
+The method executes whenever Vue renders the component.
+
+Correct approach:
+
+```
+<script setup>
+import { ref, computed } from 'vue'
+
+const employees = ref([
+  { id: 1, name: 'Asha', active: true },
+  { id: 2, name: 'Ravi', active: false },
+  { id: 3, name: 'John', active: true }
+])
+
+const activeEmployees = computed(() => {
+  return employees.value.filter(
+    employee => employee.active
+  )
+})
+</script>
+
+<template>
+  <div
+    v-for="employee in activeEmployees"
+    :key="employee.id"
+  >
+    {{ employee.name }}
+  </div>
+</template>
+```
+
+Why is computed better?
+
+- It tracks reactive dependencies.
+- It caches the result.
+- It recalculates when its dependencies change.
+- It avoids repeating the same filtering work on unrelated renders.
+
+## **Watcher debugging**
+
+### **Problem: Infinite watcher loop**
+
+Incorrect code:
+
+```
+import { ref, watch } from 'vue'
+
+const count = ref(0)
+
+watch(count, () => {
+  count.value++
+})
+```
+
+Why is this a problem?
+
+- The watcher observes `count`.
+- The callback increments `count`.
+- The increment triggers the watcher again.
+- This creates a recursive update loop.
+
+Correct approach:
+
+Only update the watched value when the change is genuinely needed.
+
+For example:
+
+```
+import { ref, watch } from 'vue'
+
+const search = ref('')
+
+watch(search, (newValue) => {
+  console.log('Search changed:', newValue)
+})
+```
+
+If you need to derive another value, use computed instead of modifying the watched source.
+
+```
+import { ref, computed } from 'vue'
+
+const count = ref(5)
+
+const doubledCount = computed(() => {
+  return count.value * 2
+})
+```
+
+Interview point:
+
+Use computed for derived state. Use watch for side effects such as API requests, local storage synchronization, and external integrations.
+
+## **API request debugging**
+
+### **Problem: Older API response overwrites newer results**
+
+Imagine a search field.
+
+- You search for "Vue".
+- You quickly change the search to "React".
+- The React request finishes first.
+- The older Vue request finishes afterward.
+
+Without protection, Vue results might overwrite React results.
+
+A practical solution uses `watch`, `AbortController`, and cleanup.
+
+```
+<script setup>
+import { ref, watch } from 'vue'
+
+const search = ref('')
+const results = ref([])
+const loading = ref(false)
+const error = ref('')
+
+watch(search, async (query, oldQuery, onCleanup) => {
+  if (!query.trim()) {
+    results.value = []
+    error.value = ''
+    loading.value = false
+    return
+  }
+
+  const controller = new AbortController()
+
+  onCleanup(() => {
+    controller.abort()
+  })
+
+  loading.value = true
+  error.value = ''
+
+  try {
+    const response = await fetch(
+      `/api/employees?search=${encodeURIComponent(query)}`,
+      { signal: controller.signal }
+    )
+
+    if (!response.ok) {
+      throw new Error('Unable to fetch employees')
+    }
+
+    results.value = await response.json()
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      error.value = err.message
+    }
+  } finally {
+    if (!controller.signal.aborted) {
+      loading.value = false
+    }
+  }
+})
+</script>
+
+<template>
+  <input v-model="search" placeholder="Search employees" />
+
+  <p v-if="loading">Loading...</p>
+  <p v-else-if="error">{{ error }}</p>
+
+  <ul v-else>
+    <li v-for="employee in results" :key="employee.id">
+      {{ employee.name }}
+    </li>
+  </ul>
+</template>
+```
+
+Why use AbortController?
+
+It cancels the previous request when a newer search starts or the watcher is invalidated.
+
+Important: Aborting a request does not undo a server-side operation that has already happened. Use it mainly for requests where stale results should not update the UI.
+
+## **Form debugging**
+
+### **Problem: Form submits more than once**
+
+Incorrect code:
+
+```
+<script setup>
+async function saveEmployee() {
+  await fetch('/api/employees', {
+    method: 'POST'
+  })
+}
+</script>
+
+<template>
+  <button @click="saveEmployee">
+    Save
+  </button>
+</template>
+```
+
+A user can click the button multiple times before the first request finishes.
+
+Correct approach:
+
+```
+<script setup>
+import { ref } from 'vue'
+
+const saving = ref(false)
+const error = ref('')
+
+async function saveEmployee() {
+  if (saving.value) return
+
+  saving.value = true
+  error.value = ''
+
+  try {
+    const response = await fetch('/api/employees', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        name: 'Usha'
+      })
+    })
+
+    if (!response.ok) {
+      throw new Error('Unable to save employee')
+    }
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <button :disabled="saving" @click="saveEmployee">
+    {{ saving ? 'Saving...' : 'Save' }}
+  </button>
+
+  <p v-if="error">{{ error }}</p>
+</template>
+```
+
+For important operations, the backend should also protect against duplicate submissions. Disabling the button only protects the current UI.
+
+## **Lifecycle debugging**
+
+### **Problem: Event listener is never removed**
+
+Incorrect code:
+
+```
+import { onMounted } from 'vue'
+
+onMounted(() => {
+  window.addEventListener('resize', () => {
+    console.log('Window resized')
+  })
+})
+```
+
+Why is this a problem?
+
+The listener stays attached after the component is removed.
+
+Correct approach:
+
+```
+import { onMounted, onUnmounted } from 'vue'
+
+function handleResize() {
+  console.log('Window resized')
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+})
+```
+
+Interview point:
+
+Clean up manually registered event listeners, timers, sockets, and other external resources when their component or effect stops.
+
+## **Vue 3 debugging checklist**
+
+When a Vue component behaves unexpectedly, check these areas:
+
+| Symptom                                | First thing to inspect                            |
+| -------------------------------------- | ------------------------------------------------- |
+| UI doesn't update                      | Reactivity and destructuring                      |
+| Child changes parent data unexpectedly | Prop ownership and nested mutation                |
+| Expensive repeated calculations        | Computed vs methods                               |
+| Watcher runs repeatedly                | Watcher callback changing its own source          |
+| Old search results appear              | Request cancellation or stale-response protection |
+| Duplicate API submissions              | Loading state and backend idempotency             |
+| Events continue after navigation       | Lifecycle cleanup                                 |
+| List renders incorrectly               | Stable and unique `key` values                    |
+| Input value doesn't update             | `v-model` and event handling                      |
+| Component displays stale state         | Source of truth and async update flow             |
+
+## **Practical exercises**
+
+Try these before reading the answers.
+
+### **Exercise A: Fix the prop mutation**
+
+Find the problem and rewrite the component using an emitted event.
+
+```
+<script setup>
+const props = defineProps({
+  employee: Object
+})
+
+function changeDepartment() {
+  props.employee.department = 'Finance'
+}
+</script>
+
+<template>
+  <button @click="changeDepartment">
+    Change Department
+  </button>
+</template>
+```
+
+### **Exercise B: Fix the reactivity issue**
+
+```
+import { reactive } from 'vue'
+
+const employee = reactive({
+  name: 'Asha',
+  salary: 40000
+})
+
+const { name, salary } = employee
+```
+
+Make both destructured values stay connected to the reactive object.
+
+### **Exercise C: Choose computed or watch**
+
+For each requirement, select computed or watch and explain why.
+
+- Filter employees based on department.
+- Send an API request when search text changes.
+- Calculate total salary.
+- Save the selected theme to localStorage.
+- Calculate the number of active employees.
+
+### **Exercise D: Fix the watcher**
+
+```
+import { ref, watch } from 'vue'
+
+const quantity = ref(1)
+const total = ref(100)
+
+watch(quantity, () => {
+  total.value = quantity.value * 100
+  quantity.value = quantity.value + 1
+})
+```
+
+Rewrite it without an infinite update loop.
+
+### **Exercise E: Prevent stale API responses**
+
+A search API takes different amounts of time to respond.
+
+Write a Vue watcher that:
+
+- Watches a search ref.
+- Cancels the previous request.
+- Displays loading status.
+- Stores successful results.
+- Ignores aborted requests.
+- Displays other errors.
+
+### **Exercise F: Fix duplicate submission**
+
+Rewrite the save function so users cannot submit while the previous request is running. Make sure the loading state resets after success or failure.
+
+### **Exercise G: Fix lifecycle cleanup**
+
+```
+import { onMounted } from 'vue'
+
+onMounted(() => {
+  const timer = setInterval(() => {
+    console.log('Refreshing employees')
+  }, 5000)
+})
+```
+
+Make sure the timer stops when the component unmounts.
+
+### **Exercise H: Debug the list**
+
+```
+<template>
+  <div v-for="(employee, index) in employees" :key="index">
+    {{ employee.name }}
+  </div>
+</template>
+```
+
+Explain why using the array index as the key is risky when employees are added, removed, or reordered. Rewrite it using a stable employee identifier.
+
+## **Assessment**
+
+**1. A child component needs to request a change to parent-owned data. What should it normally do?**
+
+Modify the prop directly
+
+Emit an event
+
+Create a duplicate parent state
+
+Use window storage
+
+**2. What keeps a destructured property connected to a reactive object?**
+
+JSON.stringify
+
+toRefs()
+
+Object.freeze()
+
+nextTick()
+
+**3. Which is the best choice for calculating filtered employees from reactive state?**
+
+computed()
+
+setTimeout()
+
+onMounted()
+
+onUnmounted()
+
+**4. What helps prevent an older search request from overwriting newer results?**
+
+onMounted()
+
+nextTick()
+
+AbortController
+
+v-once
+
+**5. When should manually registered window event listeners be removed?**
+
+Before setup
+
+When the component unmounts
+
+After every render
+
+Only when the browser closes
+
+# **All Exercise Answers**
+
+## **Exercise A: Fix the prop mutation**
+
+Problem:
+
+The child directly modifies a nested property of an object received through props. This creates unclear state ownership.
+
+Correct solution:
+
+Child component:
+
+```
+<script setup>
+const props = defineProps({
+  employee: {
+    type: Object,
+    required: true
+  }
+})
+
+const emit = defineEmits(['update-department'])
+
+function changeDepartment() {
+  emit('update-department', {
+    id: props.employee.id,
+    department: 'Finance'
+  })
+}
+</script>
+
+<template>
+  <button @click="changeDepartment">
+    Change Department
+  </button>
+</template>
+```
+
+Parent component:
+
+```
+<script setup>
+import { ref } from 'vue'
+
+const employee = ref({
+  id: 1,
+  name: 'Asha',
+  department: 'IT'
+})
+
+function updateDepartment(payload) {
+  if (employee.value.id !== payload.id) return
+
+  employee.value.department = payload.department
+}
+</script>
+
+<template>
+  <EmployeeCard
+    :employee="employee"
+    @update-department="updateDepartment"
+  />
+</template>
+```
+
+Explanation:
+
+- Child emits an event.
+- Parent receives the event.
+- Parent updates its own state.
+- Vue updates the child automatically through the prop.
+
+Interview answer:
+
+The parent should own shared state. Child components should communicate changes through emitted events instead of directly modifying props.
+
+## **Exercise B: Fix the reactivity issue**
+
+Original code:
+
+```
+import { reactive } from 'vue'
+
+const employee = reactive({
+  name: 'Asha',
+  salary: 40000
+})
+
+const { name, salary } = employee
+```
+
+Problem:
+
+Destructuring disconnects the local variables from the reactive object's properties.
+
+Correct solution:
+
+```
+import { reactive, toRefs } from 'vue'
+
+const employee = reactive({
+  name: 'Asha',
+  salary: 40000
+})
+
+const { name, salary } = toRefs(employee)
+
+console.log(name.value)
+console.log(salary.value)
+
+// Update through the refs
+name.value = 'Rahul'
+salary.value = 50000
+
+console.log(employee.name)   // Rahul
+console.log(employee.salary) // 50000
+```
+
+Explanation:
+
+`toRefs()` creates refs connected to the original reactive object's properties.
+
+You can also update the original object:
+
+```
+employee.name = 'John'
+```
+
+The `name` ref reflects the new value.
+
+Complexity: O(1) for accessing or updating an individual property.
+
+## **Exercise C: Choose computed or watch**
+
+| Requirement                          | Correct choice | Reason                                      |
+| ------------------------------------ | -------------- | ------------------------------------------- |
+| Filter employees by department       | computed       | Derives a filtered list from existing state |
+| Send API request when search changes | watch          | Performs an external side effect            |
+| Calculate total salary               | computed       | Derives a value from employee data          |
+| Save selected theme to localStorage  | watch          | Synchronizes state with external storage    |
+| Calculate active employee count      | computed       | Derives a count from existing state         |
+
+Examples:
+
+Computed:
+
+```
+import { ref, computed } from 'vue'
+
+const employees = ref([
+  { id: 1, name: 'Asha', department: 'IT', active: true },
+  { id: 2, name: 'Ravi', department: 'HR', active: false },
+  { id: 3, name: 'John', department: 'IT', active: true }
+])
+
+const selectedDepartment = ref('IT')
+
+const filteredEmployees = computed(() => {
+  return employees.value.filter(employee =>
+    employee.department === selectedDepartment.value
+  )
+})
+
+const totalSalary = computed(() => {
+  return employees.value.reduce(
+    (total, employee) => total + (employee.salary || 0),
+    0
+  )
+})
+
+const activeCount = computed(() => {
+  return employees.value.filter(
+    employee => employee.active
+  ).length
+})
+```
+
+Watch:
+
+```
+import { ref, watch } from 'vue'
+
+const search = ref('')
+
+watch(search, async (newValue) => {
+  console.log('Call employee search API:', newValue)
+})
+```
+
+Theme synchronization:
+
+```
+const theme = ref('light')
+
+watch(theme, (newTheme) => {
+  localStorage.setItem('theme', newTheme)
+})
+```
+
+Important interview distinction:
+
+- Computed returns a derived value.
+- Watch performs a side effect when reactive data changes.
+
+## **Exercise D: Fix the watcher**
+
+Original code:
+
+```
+import { ref, watch } from 'vue'
+
+const quantity = ref(1)
+const total = ref(100)
+
+watch(quantity, () => {
+  total.value = quantity.value * 100
+  quantity.value = quantity.value + 1
+})
+```
+
+Problem:
+
+The watcher changes the same value it observes.
+
+This triggers the watcher again and creates a recursive update loop.
+
+Correct solution:
+
+Use computed because total depends entirely on quantity.
+
+```
+import { ref, computed } from 'vue'
+
+const quantity = ref(1)
+
+const total = computed(() => {
+  return quantity.value * 100
+})
+
+quantity.value = 5
+
+console.log(total.value) // 500
+```
+
+Why this is better:
+
+- No unnecessary watcher.
+- No recursive update.
+- Total updates automatically.
+- No duplicate state to maintain.
+
+## **Exercise E: Prevent stale API responses**
+
+Requirement:
+
+- Watch search.
+- Cancel previous request.
+- Show loading.
+- Store successful results.
+- Ignore aborted requests.
+- Display other errors.
+
+Complete solution:
+
+```
+<script setup>
+import { ref, watch } from 'vue'
+
+const search = ref('')
+const employees = ref([])
+const loading = ref(false)
+const error = ref('')
+
+watch(search, async (query, oldQuery, onCleanup) => {
+  if (!query.trim()) {
+    employees.value = []
+    loading.value = false
+    error.value = ''
+    return
+  }
+
+  const controller = new AbortController()
+
+  onCleanup(() => {
+    controller.abort()
+  })
+
+  loading.value = true
+  error.value = ''
+
+  try {
+    const response = await fetch(
+      `/api/employees?search=${encodeURIComponent(query)}`,
+      {
+        signal: controller.signal
+      }
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch employees')
+    }
+
+    const data = await response.json()
+
+    employees.value = data
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      error.value = err.message
+    }
+  } finally {
+    if (!controller.signal.aborted) {
+      loading.value = false
+    }
+  }
+})
+</script>
+
+<template>
+  <input
+    v-model="search"
+    placeholder="Search employees"
+  />
+
+  <p v-if="loading">Loading employees...</p>
+
+  <p v-else-if="error">
+    {{ error }}
+  </p>
+
+  <ul v-else>
+    <li
+      v-for="employee in employees"
+      :key="employee.id"
+    >
+      {{ employee.name }}
+    </li>
+  </ul>
+</template>
+```
+
+Explanation:
+
+Suppose you search for Vue and then quickly search for React.
+
+- Vue request starts.
+- React search changes the watched value.
+- Vue request gets aborted.
+- React request starts.
+- Only the current request should update the UI.
+
+Important technical point:
+
+`onCleanup()` registers cleanup for the current watcher execution. Vue invokes it when the watcher is invalidated or stopped.
+
+## **Exercise F: Prevent duplicate submission**
+
+Solution:
+
+```
+<script setup>
+import { ref } from 'vue'
+
+const saving = ref(false)
+const error = ref('')
+const success = ref('')
+
+async function saveEmployee() {
+  if (saving.value) return
+
+  saving.value = true
+  error.value = ''
+  success.value = ''
+
+  try {
+    const response = await fetch('/api/employees', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        name: 'Usha',
+        department: 'IT'
+      })
+    })
+
+    if (!response.ok) {
+      throw new Error('Unable to save employee')
+    }
+
+    success.value = 'Employee saved successfully'
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <button
+    :disabled="saving"
+    @click="saveEmployee"
+  >
+    {{ saving ? 'Saving...' : 'Save Employee' }}
+  </button>
+
+  <p v-if="success">{{ success }}</p>
+  <p v-if="error">{{ error }}</p>
+</template>
+```
+
+Explanation:
+
+`if (saving.value) return` prevents another submission while the first request is running.
+
+The `finally` block resets the loading state regardless of success or failure.
+
+Workplace interview point:
+
+Frontend protection alone does not guarantee exactly-once processing. The backend should support idempotency where duplicate operations would cause problems.
+
+## **Exercise G: Fix lifecycle cleanup**
+
+Original code:
+
+```
+import { onMounted } from 'vue'
+
+onMounted(() => {
+  const timer = setInterval(() => {
+    console.log('Refreshing employees')
+  }, 5000)
+})
+```
+
+Problem:
+
+The interval continues running after the component is removed.
+
+Correct solution:
+
+```
+import {
+  onMounted,
+  onUnmounted
+} from 'vue'
+
+let timer
+
+onMounted(() => {
+  timer = setInterval(() => {
+    console.log('Refreshing employees')
+  }, 5000)
+})
+
+onUnmounted(() => {
+  clearInterval(timer)
+})
+```
+
+Explanation:
+
+- `onMounted()` starts the timer.
+- `onUnmounted()` clears it.
+- The timer stops when the component is destroyed.
+
+Other resources that often need cleanup:
+
+- `setInterval()`
+- `setTimeout()`
+- Window event listeners
+- WebSocket connections
+- Manually created observers
+- External subscriptions
+
+## **Exercise H: Fix the list**
+
+Original code:
+
+```
+<template>
+  <div
+    v-for="(employee, index) in employees"
+    :key="index"
+  >
+    {{ employee.name }}
+  </div>
+</template>
+```
+
+Problem:
+
+The array index is not a stable identifier.
+
+Suppose the list contains:
+
+```
+[
+  { id: 1, name: 'Asha' },
+  { id: 2, name: 'Ravi' },
+  { id: 3, name: 'John' }
+]
+```
+
+If Ravi is removed, John moves from index 2 to index 1.
+
+Vue might reuse the existing DOM or component instance associated with that index. This is risky when rows contain inputs, local component state, or other stateful content.
+
+Correct solution:
+
+```
+<template>
+  <div
+    v-for="employee in employees"
+    :key="employee.id"
+  >
+    {{ employee.name }}
+  </div>
+</template>
+```
+
+Why use `employee.id`?
+
+- It uniquely identifies the employee.
+- It stays the same when the list is reordered.
+- Vue tracks the correct item.
+- It reduces incorrect reuse of component state.
+
+Interview answer:
+
+Use a stable, unique identifier as the key. Avoid array indexes for lists where items can be added, removed, or reordered.
+
+## **Assessment answers**
+
+| Question | Correct answer                 | Explanation                                                    |
+| -------- | ------------------------------ | -------------------------------------------------------------- |
+| 1        | B. Emit an event               | The parent owns the state and handles the requested change.    |
+| 2        | B. `toRefs()`                  | It creates refs linked to reactive object properties.          |
+| 3        | A. `computed()`                | It caches derived values and updates when dependencies change. |
+| 4        | C. `AbortController`           | It cancels obsolete fetch requests.                            |
+| 5        | B. When the component unmounts | Cleanup prevents unwanted callbacks and resource leaks.        |
+
+## **Important interview questions**
+
+What is the difference between `computed()` and `watch()`?
+
+`computed()` derives a value from reactive dependencies. `watch()` runs a callback when a reactive source changes, typically to perform a side effect.
+
+Why should you avoid directly modifying props?
+
+It creates unclear state ownership. The parent should own shared state, and the child should emit events to request changes.
+
+What is `toRefs()`?
+
+It converts the properties of a reactive object into refs while preserving their connection to the original object.
+
+Why use AbortController?
+
+It cancels obsolete fetch requests and helps prevent stale search results from appearing.
+
+Why should you clean up timers and event listeners?
+
+They can continue running after a component is removed, causing unwanted behavior and memory leaks.
+
+Why use a unique key in `v-for`?
+
+It helps Vue identify each item correctly during list updates.
+
+# **TypeScript Practical Coding and Problem-Solving**
+
+Today we will apply TypeScript to realistic frontend development tasks.
+
+You have already studied TypeScript fundamentals, generics, utility types, narrowing, mapped types, conditional types, and Zod.
+
+Today focuses on using those concepts together to write reliable workplace code.
+
+## **API response typing**
+
+Imagine your Employee Management System receives this response from the backend:
+
+```
+{
+  "id": 101,
+  "name": "Usha",
+  "email": "usha@example.com",
+  "department": "IT",
+  "salary": 45000,
+  "active": true
+}
+```
+
+You should define a type that describes the response.
+
+```
+interface Employee {
+  id: number
+  name: string
+  email: string
+  department: string
+  salary: number
+  active: boolean
+}
+```
+
+Use it in your API function:
+
+```
+async function getEmployees(): Promise<Employee[]> {
+  const response = await fetch('/api/employees')
+
+  if (!response.ok) {
+    throw new Error('Failed to fetch employees')
+  }
+
+  return response.json()
+}
+```
+
+Important: `Promise<Employee[]>` tells TypeScript what the function promises to return. It does not validate the actual JSON received from the backend.
+
+For runtime validation, use Zod.
+
+```
+import { z } from 'zod'
+
+const EmployeeSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  email: z.string().email(),
+  department: z.string(),
+  salary: z.number(),
+  active: z.boolean()
+})
+
+type Employee = z.infer<typeof EmployeeSchema>
+
+async function getEmployees(): Promise<Employee[]> {
+  const response = await fetch('/api/employees')
+
+  if (!response.ok) {
+    throw new Error('Failed to fetch employees')
+  }
+
+  const data: unknown = await response.json()
+
+  return z.array(EmployeeSchema).parse(data)
+}
+```
+
+Why use `unknown`?
+
+Because external API data is not trusted. You must validate it before treating it as an Employee.
+
+## **Generic API functions**
+
+Suppose your application has several APIs:
+
+- Employee API.
+- Department API.
+- Project API.
+
+You don't want to write a separate request function for every resource.
+
+Use generics.
+
+```
+async function apiGet<T>(url: string): Promise<T> {
+  const response = await fetch(url)
+
+  if (!response.ok) {
+    throw new Error('API request failed')
+  }
+
+  return response.json() as Promise<T>
+}
+```
+
+Usage:
+
+```
+const employees = await apiGet<Employee[]>(
+  '/api/employees'
+)
+
+const employee = await apiGet<Employee>(
+  '/api/employees/101'
+)
+```
+
+What does `T` mean?
+
+`T` is a type parameter. The caller specifies the expected result type.
+
+Important: This generic function still does not validate runtime JSON. The assertion only tells TypeScript to trust the result.
+
+A safer reusable version accepts a Zod schema:
+
+```
+import { z } from 'zod'
+
+async function apiGet<T>(
+  url: string,
+  schema: z.ZodType<T>
+): Promise<T> {
+  const response = await fetch(url)
+
+  if (!response.ok) {
+    throw new Error('API request failed')
+  }
+
+  const data: unknown = await response.json()
+
+  return schema.parse(data)
+}
+```
+
+Usage:
+
+```
+const employees = await apiGet(
+  '/api/employees',
+  z.array(EmployeeSchema)
+)
+```
+
+Now the API response is validated at runtime.
+
+## **Utility types in real applications**
+
+You have already learned `Partial`, `Required`, `Readonly`, `Pick`, and `Omit`. Let's apply them.
+
+Original type:
+
+```
+interface Employee {
+  id: number
+  name: string
+  email: string
+  department: string
+  salary: number
+  active: boolean
+}
+```
+
+### **Partial: Update employee**
+
+An update request might contain only the fields the user changes.
+
+```
+type EmployeeUpdate = Partial<Employee>
+
+const update: EmployeeUpdate = {
+  salary: 50000
+}
+```
+
+All properties become optional.
+
+### **Pick: Employee summary**
+
+Suppose a dashboard only needs employee name and department.
+
+```
+type EmployeeSummary = Pick<
+  Employee,
+  'name' | 'department'
+>
+
+const summary: EmployeeSummary = {
+  name: 'Usha',
+  department: 'IT'
+}
+```
+
+### **Omit: Create employee**
+
+The backend generates the employee ID.
+
+```
+type CreateEmployee = Omit<Employee, 'id'>
+
+const newEmployee: CreateEmployee = {
+  name: 'Rahul',
+  email: 'rahul@example.com',
+  department: 'HR',
+  salary: 40000,
+  active: true
+}
+```
+
+### **Readonly: Prevent accidental changes**
+
+```
+type EmployeeRecord = Readonly<Employee>
+
+const employeeRecord: EmployeeRecord = {
+  id: 101,
+  name: 'Usha',
+  email: 'usha@example.com',
+  department: 'IT',
+  salary: 45000,
+  active: true
+}
+
+// TypeScript error:
+employeeRecord.salary = 50000
+```
+
+Remember: `Readonly` is a compile-time restriction and is shallow. It does not freeze the object at runtime.
+
+## **Discriminated unions for API states**
+
+A common workplace mistake is maintaining separate variables for loading, error, and data.
+
+```
+const loading = ref(false)
+const error = ref('')
+const employees = ref<Employee[]>([])
+```
+
+These variables allow contradictory states.
+
+For example:
+
+- Loading is true.
+- Error contains a message.
+- Employee data is also populated.
+
+A discriminated union makes the possible states explicit.
+
+```
+type ApiState<T> =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'success'; data: T }
+  | { status: 'error'; message: string }
+```
+
+Create the state:
+
+```
+const state = ref<ApiState<Employee[]>>({
+  status: 'idle'
+})
+```
+
+Update it:
+
+```
+async function loadEmployees() {
+  state.value = {
+    status: 'loading'
+  }
+
+  try {
+    const employees = await apiGet<Employee[]>(
+      '/api/employees'
+    )
+
+    state.value = {
+      status: 'success',
+      data: employees
+    }
+  } catch (error) {
+    state.value = {
+      status: 'error',
+      message: error instanceof Error
+        ? error.message
+        : 'Unknown error'
+    }
+  }
+}
+```
+
+Use it in a Vue template:
+
+```
+<template>
+  <p v-if="state.status === 'loading'">
+    Loading employees...
+  </p>
+
+  <p v-else-if="state.status === 'error'">
+    {{ state.message }}
+  </p>
+
+  <ul v-else-if="state.status === 'success'">
+    <li
+      v-for="employee in state.data"
+      :key="employee.id"
+    >
+      {{ employee.name }}
+    </li>
+  </ul>
+</template>
+```
+
+Why does this work?
+
+TypeScript narrows the type based on `status`.
+
+When `status === 'success'`, TypeScript knows `data` exists.
+
+When `status === 'error'`, TypeScript knows `message` exists.
+
+## **Type-safe employee filtering**
+
+Create a function that filters employees by department.
+
+```
+function filterEmployees(
+  employees: Employee[],
+  department: string
+): Employee[] {
+  return employees.filter(employee =>
+    employee.department === department
+  )
+}
+```
+
+Now make it reusable with generics.
+
+```
+function filterBy<T>(
+  items: T[],
+  predicate: (item: T) => boolean
+): T[] {
+  return items.filter(predicate)
+}
+```
+
+Usage:
+
+```
+const itEmployees = filterBy(
+  employees,
+  employee => employee.department === 'IT'
+)
+
+const highSalaryEmployees = filterBy(
+  employees,
+  employee => employee.salary > 50000
+)
+```
+
+Why is this useful?
+
+The same function works with employees, departments, projects, or any other array type.
+
+## **Type-safe object property access**
+
+Suppose you want a reusable function that reads a property from an object.
+
+Incorrect:
+
+```
+function getProperty(obj: object, key: string) {
+  return obj[key]
+}
+```
+
+TypeScript cannot guarantee that the key exists.
+
+Correct:
+
+```
+function getProperty<T, K extends keyof T>(
+  obj: T,
+  key: K
+): T[K] {
+  return obj[key]
+}
+```
+
+Usage:
+
+```
+const employee: Employee = {
+  id: 101,
+  name: 'Usha',
+  email: 'usha@example.com',
+  department: 'IT',
+  salary: 45000,
+  active: true
+}
+
+const name = getProperty(employee, 'name')
+const salary = getProperty(employee, 'salary')
+```
+
+TypeScript infers:
+
+```
+name   // string
+salary // number
+```
+
+This is an important interview pattern.
+
+`K extends keyof T` restricts the key to properties that actually exist on `T`.
+
+`T[K]` returns the type of the selected property.
+
+## **Practical interview problems**
+
+### **Problem: Find the highest salary**
+
+```
+interface Employee {
+  id: number
+  name: string
+  salary: number
+}
+
+function getHighestPaid(
+  employees: Employee[]
+): Employee | null {
+  if (employees.length === 0) {
+    return null
+  }
+
+  return employees.reduce((highest, current) =>
+    current.salary > highest.salary
+      ? current
+      : highest
+  )
+}
+```
+
+Example:
+
+```
+const employees: Employee[] = [
+  { id: 1, name: 'Asha', salary: 40000 },
+  { id: 2, name: 'Ravi', salary: 60000 },
+  { id: 3, name: 'John', salary: 50000 }
+]
+
+console.log(getHighestPaid(employees))
+```
+
+Output:
+
+```
+{ id: 2, name: 'Ravi', salary: 60000 }
+```
+
+Complexity:
+
+- Time: O(n).
+- Space: O(1), excluding the returned reference.
+
+### **Problem: Group employees by department**
+
+```
+function groupByDepartment(
+  employees: Employee[]
+): Record<string, Employee[]> {
+  return employees.reduce((groups, employee) => {
+    const department = employee.department
+
+    if (!groups[department]) {
+      groups[department] = []
+    }
+
+    groups[department].push(employee)
+
+    return groups
+  }, {} as Record<string, Employee[]>)
+}
+```
+
+For this example, `Employee` needs a `department: string` property.
+
+The result looks like:
+
+```
+{
+  IT: [
+    { id: 1, name: 'Asha', department: 'IT', salary: 40000 }
+  ],
+  HR: [
+    { id: 2, name: 'Ravi', department: 'HR', salary: 60000 }
+  ]
+}
+```
+
+Complexity:
+
+- Time: O(n).
+- Space: O(n).
+
+## **Exercises A-H**
+
+Try these independently. Each problem includes a practical requirement.
+
+### **Exercise A: Create employee types**
+
+Create an `Employee` interface with:
+
+- `id`: number
+- `name`: string
+- `email`: string
+- `salary`: number
+- `department`: string
+- `active`: boolean
+
+Then create a `CreateEmployee` type that excludes `id`.
+
+### **Exercise B: Create an update type**
+
+Use `Partial` to create an `EmployeeUpdate` type.
+
+Write an object that updates only the employee's salary and active status.
+
+### **Exercise C: Build a generic function**
+
+Write a generic function called `getFirst` that:
+
+- Accepts an array of any type.
+- Returns the first element.
+- Returns `undefined` if the array is empty.
+
+Test it with:
+
+```
+getFirst([10, 20, 30])
+getFirst(['Vue', 'React'])
+getFirst([])
+```
+
+### **Exercise D: Type-safe property access**
+
+Write a generic `getProperty` function using:
+
+- `keyof`
+- Generic type parameters.
+- Indexed access `T[K]`.
+
+Test it with an Employee object.
+
+### **Exercise E: API state**
+
+Create an `ApiState<T>` discriminated union with:
+
+- idle
+- loading
+- success
+- error
+
+Create an employee API state and write a function that returns a suitable message for each state.
+
+### **Exercise F: Filter employees**
+
+Write a generic `filterBy` function that accepts:
+
+- An array.
+- A callback predicate.
+
+Use it to filter employees whose salary is greater than ₹50,000.
+
+### **Exercise G: Group employees**
+
+Write a function that groups employees by department.
+
+Expected result:
+
+```
+{
+  IT: [/* IT employees */],
+  HR: [/* HR employees */],
+  Finance: [/* Finance employees */]
+}
+```
+
+### **Exercise H: Find second-highest salary**
+
+Write a TypeScript function that:
+
+- Accepts an Employee array.
+- Finds the second-highest distinct salary.
+- Handles duplicate salaries.
+- Returns `null` if fewer than two distinct salaries exist.
+
+## **Assessment**
+
+**1. What does Promise\<Employee[]> mean?**
+
+The function returns one Employee immediately
+
+The function promises an array of Employee values
+
+The function validates API JSON
+
+The function creates an Employee array automatically
+
+**2. Which utility type makes every property optional?**
+
+Required\<T>
+
+Readonly\<T>
+
+Partial\<T>
+
+Pick\<T, K>
+
+**3. What does K extends keyof T achieve?**
+
+Allows every string as a key
+
+Restricts K to keys of T
+
+Makes all properties readonly
+
+Converts T into an array
+
+**4. Why use a discriminated union for API states?**
+
+To avoid all asynchronous requests
+
+To guarantee backend validation
+
+To represent mutually exclusive states and narrow their properties
+
+To make every property optional
+
+**5. Does a TypeScript type assertion validate external API JSON at runtime?**
+
+Yes, always
+
+Only for interfaces
+
+Only for primitive values
+
+No
+
+# **All Exercise Answers**
+
+## **Exercise A: Create employee types**
+
+Requirement: Create an Employee interface and a CreateEmployee type without the ID.
+
+Solution:
+
+```
+interface Employee {
+  id: number
+  name: string
+  email: string
+  salary: number
+  department: string
+  active: boolean
+}
+
+type CreateEmployee = Omit<Employee, 'id'>
+
+const newEmployee: CreateEmployee = {
+  name: 'Usha',
+  email: 'usha@example.com',
+  salary: 45000,
+  department: 'IT',
+  active: true
+}
+```
+
+Explanation:
+
+- `Employee` describes the complete employee record.
+- `Omit<Employee, 'id'>` removes the ID property.
+- The backend generates the ID when creating an employee.
+
+Expected result:
+
+```
+{
+  name: 'Usha',
+  email: 'usha@example.com',
+  salary: 45000,
+  department: 'IT',
+  active: true
+}
+```
+
+## **Exercise B: Create an update type**
+
+Requirement: Make every Employee property optional and update only salary and active status.
+
+Solution:
+
+```
+type EmployeeUpdate = Partial<Employee>
+
+const updateEmployee: EmployeeUpdate = {
+  salary: 55000,
+  active: false
+}
+```
+
+Explanation:
+
+`Partial<T>` makes all properties optional.
+
+Without `Partial`, TypeScript would require every property.
+
+Important distinction:
+
+```
+type EmployeeUpdate = Partial<Employee>
+```
+
+This is a shallow transformation. It makes the top-level properties optional.
+
+## **Exercise C: Build a generic function**
+
+Requirement:
+
+- Accept an array of any type.
+- Return the first element.
+- Return undefined for an empty array.
+
+Solution:
+
+```
+function getFirst<T>(items: T[]): T | undefined {
+  return items[0]
+}
+
+console.log(getFirst([10, 20, 30]))
+console.log(getFirst(['Vue', 'React']))
+console.log(getFirst([]))
+```
+
+Output:
+
+```
+10
+Vue
+undefined
+```
+
+Explanation:
+
+`T` represents the type of the array elements.
+
+TypeScript infers the types:
+
+```
+getFirst<number>([10, 20, 30])
+getFirst<string>(['Vue', 'React'])
+getFirst<number>([])
+```
+
+The empty array example has no element from which to infer a specific type. TypeScript typically infers `never` for this standalone call, so the result is `undefined`.
+
+Complexity:
+
+- Time: O(1).
+- Space: O(1).
+
+Interview point:
+
+Use generics when a function should work with multiple types while preserving the relationship between its input and output types.
+
+## **Exercise D: Type-safe property access**
+
+Requirement: Use `keyof`, generics, and indexed access `T[K]`.
+
+Solution:
+
+```
+function getProperty<T, K extends keyof T>(
+  obj: T,
+  key: K
+): T[K] {
+  return obj[key]
+}
+```
+
+Usage:
+
+```
+const employee: Employee = {
+  id: 101,
+  name: 'Usha',
+  email: 'usha@example.com',
+  salary: 45000,
+  department: 'IT',
+  active: true
+}
+
+const employeeName = getProperty(employee, 'name')
+const employeeSalary = getProperty(employee, 'salary')
+const employeeActive = getProperty(employee, 'active')
+
+console.log(employeeName)
+console.log(employeeSalary)
+console.log(employeeActive)
+```
+
+Output:
+
+```
+Usha
+45000
+true
+```
+
+Inferred types:
+
+| Variable       | Type    |
+| -------------- | ------- |
+| employeeName   | string  |
+| employeeSalary | number  |
+| employeeActive | boolean |
+
+Explanation:
+
+- `T` represents the object type.
+- `keyof T` produces its valid property keys.
+- `K extends keyof T` restricts the supplied key.
+- `T[K]` returns the type of that property.
+
+For example:
+
+```
+getProperty(employee, 'name') // Valid
+getProperty(employee, 'salary') // Valid
+
+getProperty(employee, 'age') // TypeScript error
+```
+
+## **Exercise E: API state**
+
+Requirement: Create a discriminated union with idle, loading, success, and error states.
+
+Solution:
+
+```
+type ApiState<T> =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'success'; data: T }
+  | { status: 'error'; message: string }
+```
+
+Create an employee API state:
+
+```
+const employeeState: ApiState<Employee[]> = {
+  status: 'success',
+  data: [
+    {
+      id: 1,
+      name: 'Asha',
+      email: 'asha@example.com',
+      salary: 40000,
+      department: 'IT',
+      active: true
+    }
+  ]
+}
+```
+
+Write a function to return the appropriate message:
+
+```
+function getApiMessage<T>(state: ApiState<T>): string {
+  switch (state.status) {
+    case 'idle':
+      return 'Request not started'
+
+    case 'loading':
+      return 'Loading data...'
+
+    case 'success':
+      return 'Data loaded successfully'
+
+    case 'error':
+      return `Error: ${state.message}`
+
+    default: {
+      const exhaustiveCheck: never = state
+      return exhaustiveCheck
+    }
+  }
+}
+
+console.log(getApiMessage(employeeState))
+```
+
+Output:
+
+```
+Data loaded successfully
+```
+
+Why use `never`?
+
+It helps TypeScript detect whether you have forgotten to handle a possible state.
+
+If you add another state to the union without updating the switch, the exhaustive check produces a type error.
+
+## **Exercise F: Filter employees**
+
+Requirement:
+
+- Accept an array.
+- Accept a callback predicate.
+- Return matching elements.
+- Filter employees with salary greater than ₹50,000.
+
+Solution:
+
+```
+function filterBy<T>(
+  items: T[],
+  predicate: (item: T) => boolean
+): T[] {
+  return items.filter(predicate)
+}
+```
+
+Usage:
+
+```
+const employees: Employee[] = [
+  {
+    id: 1,
+    name: 'Asha',
+    email: 'asha@example.com',
+    salary: 40000,
+    department: 'IT',
+    active: true
+  },
+  {
+    id: 2,
+    name: 'Ravi',
+    email: 'ravi@example.com',
+    salary: 60000,
+    department: 'HR',
+    active: true
+  },
+  {
+    id: 3,
+    name: 'John',
+    email: 'john@example.com',
+    salary: 70000,
+    department: 'Finance',
+    active: true
+  }
+]
+
+const highSalaryEmployees = filterBy(
+  employees,
+  employee => employee.salary > 50000
+)
+
+console.log(highSalaryEmployees)
+```
+
+Output:
+
+```
+[
+  {
+    id: 2,
+    name: 'Ravi',
+    email: 'ravi@example.com',
+    salary: 60000,
+    department: 'HR',
+    active: true
+  },
+  {
+    id: 3,
+    name: 'John',
+    email: 'john@example.com',
+    salary: 70000,
+    department: 'Finance',
+    active: true
+  }
+]
+```
+
+Explanation:
+
+- `T` represents the array element type.
+- `predicate` receives one element.
+- The callback returns a boolean.
+- `filter()` returns only matching elements.
+
+Complexity:
+
+- Time: O(n).
+- Space: O(n) for the returned array in the worst case.
+
+## **Exercise G: Group employees by department**
+
+Requirement: Group employees into department-based arrays.
+
+Solution:
+
+```
+function groupByDepartment(
+  employees: Employee[]
+): Record<string, Employee[]> {
+  return employees.reduce((groups, employee) => {
+    const department = employee.department
+
+    if (!groups[department]) {
+      groups[department] = []
+    }
+
+    groups[department].push(employee)
+
+    return groups
+  }, {} as Record<string, Employee[]>)
+}
+```
+
+Example:
+
+```
+const employees: Employee[] = [
+  {
+    id: 1,
+    name: 'Asha',
+    email: 'asha@example.com',
+    salary: 40000,
+    department: 'IT',
+    active: true
+  },
+  {
+    id: 2,
+    name: 'Ravi',
+    email: 'ravi@example.com',
+    salary: 50000,
+    department: 'HR',
+    active: true
+  },
+  {
+    id: 3,
+    name: 'John',
+    email: 'john@example.com',
+    salary: 60000,
+    department: 'IT',
+    active: true
+  },
+  {
+    id: 4,
+    name: 'Meena',
+    email: 'meena@example.com',
+    salary: 45000,
+    department: 'Finance',
+    active: true
+  }
+]
+
+console.log(groupByDepartment(employees))
+```
+
+Output:
+
+```
+{
+  IT: [
+    { id: 1, name: 'Asha', ... },
+    { id: 3, name: 'John', ... }
+  ],
+  HR: [
+    { id: 2, name: 'Ravi', ... }
+  ],
+  Finance: [
+    { id: 4, name: 'Meena', ... }
+  ]
+}
+```
+
+Explanation:
+
+- `reduce()` processes every employee.
+- The department becomes the object key.
+- If the department does not exist, create an empty array.
+- Push the employee into that array.
+
+Complexity:
+
+- Time: O(n).
+- Space: O(n).
+
+A more reusable version uses a generic function:
+
+```
+function groupBy<T, K extends string | number>(
+  items: T[],
+  getKey: (item: T) => K
+): Record<string, T[]> {
+  return items.reduce((groups, item) => {
+    const key = String(getKey(item))
+
+    if (!groups[key]) {
+      groups[key] = []
+    }
+
+    groups[key].push(item)
+
+    return groups
+  }, {} as Record<string, T[]>)
+}
+```
+
+Usage:
+
+```
+const groupedEmployees = groupBy(
+  employees,
+  employee => employee.department
+)
+```
+
+## **Exercise H: Find second-highest salary**
+
+Requirement:
+
+- Accept an Employee array.
+- Find the second-highest distinct salary.
+- Ignore duplicates.
+- Return null if fewer than two distinct salaries exist.
+
+Solution:
+
+```
+function getSecondHighestSalary(
+  employees: Employee[]
+): number | null {
+  let highest = -Infinity
+  let secondHighest = -Infinity
+
+  for (const employee of employees) {
+    const salary = employee.salary
+
+    if (salary > highest) {
+      secondHighest = highest
+      highest = salary
+    } else if (
+      salary < highest &&
+      salary > secondHighest
+    ) {
+      secondHighest = salary
+    }
+  }
+
+  return secondHighest === -Infinity
+    ? null
+    : secondHighest
+}
+```
+
+Example:
+
+```
+const employees: Employee[] = [
+  {
+    id: 1,
+    name: 'Asha',
+    email: 'asha@example.com',
+    salary: 30000,
+    department: 'IT',
+    active: true
+  },
+  {
+    id: 2,
+    name: 'Ravi',
+    email: 'ravi@example.com',
+    salary: 60000,
+    department: 'HR',
+    active: true
+  },
+  {
+    id: 3,
+    name: 'John',
+    email: 'john@example.com',
+    salary: 60000,
+    department: 'IT',
+    active: true
+  },
+  {
+    id: 4,
+    name: 'Meena',
+    email: 'meena@example.com',
+    salary: 80000,
+    department: 'Finance',
+    active: true
+  }
+]
+
+console.log(getSecondHighestSalary(employees))
+```
+
+Output:
+
+```
+60000
+```
+
+Explanation:
+
+| Salary | Highest | Second highest |
+| ------ | ------- | -------------- |
+| 30000  | 30000   | -Infinity      |
+| 60000  | 60000   | 30000          |
+| 60000  | 60000   | 30000          |
+| 80000  | 80000   | 60000          |
+
+The duplicate 60000 does not change the result.
+
+Edge cases:
+
+```
+getSecondHighestSalary([]) // null
+
+getSecondHighestSalary([
+  { id: 1, name: 'A', email: 'a@test.com', salary: 50000, department: 'IT', active: true },
+  { id: 2, name: 'B', email: 'b@test.com', salary: 50000, department: 'HR', active: true }
+]) // null
+```
+
+Complexity:
+
+- Time: O(n).
+- Space: O(1).
+
+## **Assessment answers**
+
+| Question | Correct answer                                                       | Explanation                                                             |
+| -------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 1        | B. The function promises an array of Employee values                 | `Promise<Employee[]>` describes the asynchronous return type.           |
+| 2        | C. `Partial<T>`                                                      | Makes all properties optional.                                          |
+| 3        | B. Restricts K to keys of T                                          | Prevents accessing nonexistent properties through the generic function. |
+| 4        | C. Represents mutually exclusive states and narrows their properties | The discriminator identifies the active state.                          |
+| 5        | D. No                                                                | Type assertions do not validate API data at runtime.                    |
+
+## **Important interview revision**
+
+| Concept              | Remember                                                      |
+| -------------------- | ------------------------------------------------------------- |
+| `Promise<T>`         | Describes an asynchronous result                              |
+| `Partial<T>`         | Makes properties optional                                     |
+| `Omit<T, K>`         | Removes selected properties                                   |
+| `keyof T`            | Produces valid property keys                                  |
+| `T[K]`               | Gets the type of a property                                   |
+| Generics             | Reuse code while preserving type relationships                |
+| Discriminated unions | Represent distinct states safely                              |
+| `unknown`            | Requires validation or narrowing                              |
+| Zod                  | Validates data at runtime                                     |
+| `never`              | Represents an impossible value and supports exhaustive checks |
+
+## **Vue 2 vs Vue 3 Migration and Compatibility**
+
+Today you will learn how teams migrate an existing Vue 2 application to Vue 3, identify breaking changes, and fix compatibility issues.
+
+This is important for frontend roles because migration work often involves debugging existing code rather than building everything from scratch.
+
+### **What you will learn**
+
+- Vue 2 and Vue 3 key differences.
+- Options API and Composition API compatibility.
+- Breaking changes in Vue 3.
+- Replacing deprecated APIs.
+- Updating components, events, and lifecycle hooks.
+- Migrating Vue Router and Vuex.
+- Handling third-party library compatibility.
+- Debugging migration issues in a real project.
+
+### **Vue 2 vs Vue 3**
+
+| Feature                | Vue 2                   | Vue 3                              |
+| ---------------------- | ----------------------- | ---------------------------------- |
+| App creation           | `new Vue()`             | `createApp()`                      |
+| Reactivity             | `Object.defineProperty` | `Proxy`                            |
+| Component registration | `Vue.component()`       | `app.component()`                  |
+| Global properties      | `Vue.prototype`         | `app.config.globalProperties`      |
+| Filters                | Supported               | Removed                            |
+| Events API             | `$on`, `$off`, `$once`  | Removed                            |
+| Fragments              | Single root required    | Multiple roots supported           |
+| `v-model`              | `value` + `input`       | `modelValue` + `update:modelValue` |
+| State management       | Vuex                    | Pinia recommended                  |
+| Router                 | Vue Router 3            | Vue Router 4                       |
+
+### **App creation migration**
+
+Vue 2:
+
+```
+import Vue from 'vue'
+import App from './App.vue'
+
+new Vue({
+  render: h => h(App)
+}).$mount('#app')
+```
+
+Vue 3:
+
+```
+import { createApp } from 'vue'
+import App from './App.vue'
+
+createApp(App).mount('#app')
+```
+
+Why this changed:
+
+Vue 3 supports multiple application instances. Each application gets its own configuration and registered components.
+
+### **Global properties migration**
+
+Vue 2:
+
+```
+Vue.prototype.$appName = 'Employee Management'
+```
+
+Vue 3:
+
+```
+const app = createApp(App)
+
+app.config.globalProperties.$appName =
+  'Employee Management'
+```
+
+Inside a component using the Options API:
+
+```
+export default {
+  mounted() {
+    console.log(this.$appName)
+  }
+}
+```
+
+In the Composition API, prefer importing the value from a shared module or providing it through dependency injection when appropriate.
+
+### **Filters migration**
+
+Vue 2:
+
+```
+<p>{{ employee.name | uppercase }}</p>
+```
+
+Vue 3 removed filters.
+
+Use a method or computed property instead:
+
+```
+const uppercaseName = computed(() =>
+  employee.name.toUpperCase()
+)
+```
+
+```
+<p>{{ uppercaseName }}</p>
+```
+
+Use computed when the result depends on reactive state and should be cached.
+
+### **Component event migration**
+
+Vue 2:
+
+```
+this.$emit('employee-updated', employee)
+```
+
+Vue 3:
+
+```
+const emit = defineEmits(['employee-updated'])
+
+emit('employee-updated', employee)
+```
+
+The parent still listens with:
+
+```
+<EmployeeForm
+  @employee-updated="handleEmployeeUpdate"
+/>
+```
+
+The event communication concept remains the same. Vue 3 changes the component implementation and removes the old instance Events API methods `$on`, `$off`, and `$once`.
+
+### **v-model migration**
+
+Vue 2 child component:
+
+```
+export default {
+  props: ['value'],
+
+  methods: {
+    updateName(event) {
+      this.$emit('input', event.target.value)
+    }
+  }
+}
+```
+
+Vue 3 child component:
+
+```
+<script setup>
+defineProps({
+  modelValue: String
+})
+
+const emit = defineEmits(['update:modelValue'])
+</script>
+
+<template>
+  <input
+    :value="modelValue"
+    @input="emit('update:modelValue', $event.target.value)"
+  />
+</template>
+```
+
+Parent:
+
+```
+<EmployeeNameInput v-model="employeeName" />
+```
+
+Remember:
+
+- Vue 2 default prop: `value`.
+- Vue 2 default event: `input`.
+- Vue 3 default prop: `modelValue`.
+- Vue 3 default event: `update:modelValue`.
+
+### **Lifecycle migration**
+
+| Vue 2           | Vue 3 Composition API          |
+| --------------- | ------------------------------ |
+| `beforeCreate`  | Not needed in `<script setup>` |
+| `created`       | Not needed in `<script setup>` |
+| `beforeMount`   | `onBeforeMount()`              |
+| `mounted`       | `onMounted()`                  |
+| `beforeUpdate`  | `onBeforeUpdate()`             |
+| `updated`       | `onUpdated()`                  |
+| `beforeDestroy` | `onBeforeUnmount()`            |
+| `destroyed`     | `onUnmounted()`                |
+
+Example:
+
+Vue 2:
+
+```
+export default {
+  mounted() {
+    console.log('Component mounted')
+  },
+
+  beforeDestroy() {
+    console.log('Component destroyed')
+  }
+}
+```
+
+Vue 3:
+
+```
+<script setup>
+import {
+  onMounted,
+  onBeforeUnmount
+} from 'vue'
+
+onMounted(() => {
+  console.log('Component mounted')
+})
+
+onBeforeUnmount(() => {
+  console.log('Component is about to be removed')
+})
+</script>
+```
+
+### **Migration issue: third-party libraries**
+
+Suppose your Vue 2 project uses a library for tables, charts, or date pickers.
+
+After upgrading to Vue 3, the library might fail because it depends on Vue 2 internals.
+
+Check:
+
+- Does the library support Vue 3?
+- Is there a Vue 3-compatible release?
+- Does it require a different installation or import?
+- Does it depend on removed APIs?
+- Does it have a documented migration guide?
+
+Do not assume every Vue 2 library works in Vue 3.
+
+### **Real workplace ticket**
+
+**Ticket: MIG-204**
+
+Migration
+
+Title: Fix employee form after Vue 3 migration.
+
+Reported problems:
+
+- Employee name is not updating from the child component.
+- Existing filter syntax no longer works.
+- A global `$appName` property is undefined.
+- The old table library fails to render.
+
+Your task:
+
+- Replace the old `value` and `input` model contract.
+- Replace the removed filter.
+- Register the global property correctly.
+- Verify Vue 3 compatibility for the table library.
+
+### **Exercises**
+
+Try these before checking the answers.
+
+A. Convert this Vue 2 app creation code to Vue 3:
+
+```
+new Vue({
+  render: h => h(App)
+}).$mount('#app')
+```
+
+B. Convert this Vue 2 global property:
+
+```
+Vue.prototype.$apiUrl = '/api'
+```
+
+C. Replace this removed filter:
+
+```
+<p>{{ employee.name | uppercase }}</p>
+```
+
+D. A Vue 2 component uses `value` as its `v-model` prop and emits `input`. What are the default Vue 3 equivalents?
+
+E. Convert `beforeDestroy()` to the Vue 3 Composition API lifecycle hook.
+
+F. A third-party Vue 2 date-picker library crashes after migration. What should you investigate before replacing it?
+
+G. Identify the migration issue:
+
+```
+this.$on('employee-updated', callback)
+```
+
+H. Your application uses Vue Router 3. Which major version should you evaluate for Vue 3 compatibility?
+
+### **Assessment**
+
+**1. Which API creates a Vue 3 application?**
+
+new Vue()
+
+createApp()
+
+Vue.component()
+
+Vue.prototype
+
+**2. What replaces Vue.prototype for app-wide global properties?**
+
+app.config.globalProperties
+
+app.prototype
+
+app.globalData
+
+createStore()
+
+**3. What replaces Vue 2's default v-model event input?**
+
+change
+
+update:modelValue
+
+model-update
+
+value
+
+**4. Which lifecycle hook replaces beforeDestroy in the Composition API?**
+
+onUnmounted()
+
+onBeforeUnmount()
+
+onBeforeUpdate()
+
+onBeforeMount()
+
+**5. What should you check when a Vue 2 plugin fails after migration?**
+
+Only the CSS files
+
+Vue 3 compatibility and supported plugin version
+
+Only the browser cache
+
+Only the component name
+
+## **All Exercise Answers**
+
+### **A. Convert Vue 2 app creation to Vue 3**
+
+Vue 2:
+
+```
+new Vue({
+  render: h => h(App)
+}).$mount('#app')
+```
+
+Vue 3:
+
+```
+import { createApp } from 'vue'
+import App from './App.vue'
+
+createApp(App).mount('#app')
+```
+
+Explanation:
+
+- `createApp()` creates the Vue application.
+- `.mount('#app')` mounts it to the HTML element.
+
+### **B. Convert the global property**
+
+Vue 2:
+
+```
+Vue.prototype.$apiUrl = '/api'
+```
+
+Vue 3:
+
+```
+import { createApp } from 'vue'
+import App from './App.vue'
+
+const app = createApp(App)
+
+app.config.globalProperties.$apiUrl = '/api'
+
+app.mount('#app')
+```
+
+In an Options API component:
+
+```
+export default {
+  mounted() {
+    console.log(this.$apiUrl)
+  }
+}
+```
+
+### **C. Replace the removed filter**
+
+Vue 2:
+
+```
+<p>{{ employee.name | uppercase }}</p>
+```
+
+Vue 3 with a computed property:
+
+```
+<script setup>
+import { computed } from 'vue'
+
+const employee = {
+  name: 'usha'
+}
+
+const uppercaseName = computed(() =>
+  employee.name.toUpperCase()
+)
+</script>
+
+<template>
+  <p>{{ uppercaseName }}</p>
+</template>
+```
+
+Output:
+
+```
+USHA
+```
+
+Note: In a real application, make `employee` reactive if its name changes.
+
+```
+import { reactive, computed } from 'vue'
+
+const employee = reactive({
+  name: 'usha'
+})
+
+const uppercaseName = computed(() =>
+  employee.name.toUpperCase()
+)
+```
+
+### **D. Vue 2 vs Vue 3 v-model equivalents**
+
+| Vue 2         | Vue 3                     |
+| ------------- | ------------------------- |
+| `value` prop  | `modelValue` prop         |
+| `input` event | `update:modelValue` event |
+
+Vue 3 child component:
+
+```
+<script setup>
+defineProps({
+  modelValue: String
+})
+
+const emit = defineEmits(['update:modelValue'])
+</script>
+
+<template>
+  <input
+    :value="modelValue"
+    @input="emit('update:modelValue', $event.target.value)"
+  />
+</template>
+```
+
+Parent:
+
+```
+<EmployeeNameInput v-model="employeeName" />
+```
+
+### **E. Convert beforeDestroy()**
+
+Vue 2:
+
+```
+export default {
+  beforeDestroy() {
+    console.log('Component is being destroyed')
+  }
+}
+```
+
+Vue 3 Composition API:
+
+```
+<script setup>
+import { onBeforeUnmount } from 'vue'
+
+onBeforeUnmount(() => {
+  console.log('Component is about to be unmounted')
+})
+</script>
+```
+
+Remember:
+
+- `beforeDestroy` becomes `beforeUnmount` in the Options API.
+- `onBeforeUnmount()` is the Composition API equivalent.
+
+### **F. Third-party date-picker crashes after migration**
+
+Investigate these points:
+
+- Check whether the library supports Vue 3.
+- Check whether you installed a Vue 3-compatible version.
+- Review its migration documentation.
+- Check whether it depends on removed Vue 2 APIs.
+- Check its peer dependencies.
+- Check whether its import and component registration changed.
+
+Do not replace the library before checking for a compatible release.
+
+### **G. Identify the migration issue**
+
+Vue 2:
+
+```
+this.$on('employee-updated', callback)
+```
+
+Problem:
+
+Vue 3 removed the component instance Events API methods:
+
+- `$on()`
+- `$off()`
+- `$once()`
+
+Use component props and emitted events for parent-child communication.
+
+For unrelated components, use a shared state solution such as Pinia or an appropriate event system.
+
+Example:
+
+```
+<script setup>
+const emit = defineEmits(['employee-updated'])
+
+function updateEmployee(employee) {
+  emit('employee-updated', employee)
+}
+</script>
+```
+
+### **H. Vue Router migration**
+
+| Vue version | Router version |
+| ----------- | -------------- |
+| Vue 2       | Vue Router 3   |
+| Vue 3       | Vue Router 4   |
+
+Vue Router 4 example:
+
+```
+import { createRouter, createWebHistory } from 'vue-router'
+
+const routes = [
+  {
+    path: '/employees',
+    component: () => import('@/views/Employees.vue')
+  }
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes
+})
+
+export default router
+```
+
+## **Assessment Answers**
+
+| Question | Answer                           | Explanation                                       |
+| -------- | -------------------------------- | ------------------------------------------------- |
+| 1        | B. `createApp()`                 | Creates a Vue 3 application.                      |
+| 2        | A. `app.config.globalProperties` | Replaces `Vue.prototype` for app-wide properties. |
+| 3        | B. `update:modelValue`           | Default Vue 3 component `v-model` event.          |
+| 4        | B. `onBeforeUnmount()`           | Composition API hook before unmounting.           |
+| 5        | B. Check Vue 3 compatibility     | Verify plugin support and compatible versions.    |
+
+## **Key interview points**
+
+Make sure you understand these differences:
+
+- Vue 2 `new Vue()` → Vue 3 `createApp()`.
+- Vue 2 `Vue.prototype` → Vue 3 `app.config.globalProperties`.
+- Vue 2 filters → computed properties or methods.
+- Vue 2 `value` and `input` → Vue 3 `modelValue` and `update:modelValue`.
+- Vue 2 `beforeDestroy` → Vue 3 `beforeUnmount`.
+- Vue 2 Events API → component emits or shared state.
+- Vue Router 3 → Vue Router 4.
+
+## **Component Architecture and Reusable Composables**
+
+Today you will learn how to structure a Vue application, decide where code belongs, and build reusable composables.
+
+These skills matter in 2–5 years experience interviews because interviewers expect you to write maintainable code, not put the entire application inside one component.
+
+## **Component architecture**
+
+Consider an Employee Management System.
+
+It has:
+
+- Employee list.
+- Employee search.
+- Employee form.
+- Employee details.
+- Department filter.
+- Pagination.
+
+You should not put all these responsibilities into one large component.
+
+A better structure:
+
+**EmployeesView\.vue**
+
+Page-level component
+
+**EmployeeSearch.vue**
+
+Search UI
+
+**DepartmentFilter.vue**
+
+Filter UI
+
+**EmployeeTable.vue**
+
+List UI
+
+**EmployeeForm.vue**
+
+Form UI
+
+**Composable and service layer**
+
+Reusable logic and API communication
+
+Each component has a clear responsibility.
+
+## **Single Responsibility Principle**
+
+A component should have one main responsibility.
+
+Poor design:
+
+```
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import axios from 'axios'
+
+const employees = ref([])
+const search = ref('')
+const loading = ref(false)
+const error = ref('')
+
+const filteredEmployees = computed(() => {
+  return employees.value.filter(employee =>
+    employee.name.toLowerCase().includes(search.value.toLowerCase())
+  )
+})
+
+async function fetchEmployees() {
+  loading.value = true
+
+  try {
+    const response = await axios.get('/api/employees')
+    employees.value = response.data
+  } catch {
+    error.value = 'Failed to load employees'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(fetchEmployees)
+</script>
+```
+
+This component mixes:
+
+- API communication.
+- Loading and error handling.
+- Search logic.
+- UI responsibilities.
+
+For a small example this is manageable. As the component grows, maintenance becomes harder.
+
+Better design separates responsibilities.
+
+## **What is a composable?**
+
+A composable is a JavaScript function that uses Vue's Composition API to encapsulate and reuse stateful logic.
+
+Naming convention: start with `use`.
+
+Examples:
+
+- `useEmployees()`
+- `useEmployeeSearch()`
+- `usePagination()`
+- `useAuth()`
+- `useLocalStorage()`
+
+Create a file:
+
+`src/composables/useEmployeeSearch.js`
+
+```
+import { ref, computed } from 'vue'
+
+export function useEmployeeSearch(employees) {
+  const search = ref('')
+
+  const filteredEmployees = computed(() => {
+    return employees.value.filter(employee =>
+      employee.name
+        .toLowerCase()
+        .includes(search.value.toLowerCase())
+    )
+  })
+
+  return {
+    search,
+    filteredEmployees
+  }
+}
+```
+
+Use it in a component:
+
+```
+<script setup>
+import { ref } from 'vue'
+import { useEmployeeSearch } from '@/composables/useEmployeeSearch'
+
+const employees = ref([
+  { id: 1, name: 'Rahul' },
+  { id: 2, name: 'Priya' },
+  { id: 3, name: 'Arun' }
+])
+
+const {
+  search,
+  filteredEmployees
+} = useEmployeeSearch(employees)
+</script>
+
+<template>
+  <input v-model="search" placeholder="Search employees" />
+
+  <ul>
+    <li
+      v-for="employee in filteredEmployees"
+      :key="employee.id"
+    >
+      {{ employee.name }}
+    </li>
+  </ul>
+</template>
+```
+
+The search logic now lives outside the component.
+
+You can reuse it in another component.
+
+## **Important: Shared logic vs shared state**
+
+Two components using the same composable do not automatically share the same state.
+
+Example:
+
+```
+export function useCounter() {
+  const count = ref(0)
+
+  function increment() {
+    count.value++
+  }
+
+  return { count, increment }
+}
+```
+
+If two components call `useCounter()` independently, each gets its own `count`.
+
+**Component A**
+
+count = 2
+
+**Component B**
+
+count = 5
+
+Each call created a separate ref.
+
+If you need shared state, use:
+
+- Pinia for application-wide state.
+- A module-level reactive variable when a small, carefully scoped shared state is appropriate.
+- Provide/inject for state shared within a component subtree.
+
+## **Separating API services from composables**
+
+A useful production structure:
+
+```
+src/
+  components/
+    EmployeeTable.vue
+    EmployeeForm.vue
+    EmployeeSearch.vue
+
+  views/
+    EmployeesView.vue
+
+  composables/
+    useEmployees.js
+    useEmployeeSearch.js
+
+  services/
+    employeeService.js
+
+  stores/
+    employeeStore.js
+```
+
+Service file:
+
+`src/services/employeeService.js`
+
+```
+import axios from 'axios'
+
+export function getEmployees() {
+  return axios.get('/api/employees')
+}
+
+export function createEmployee(employee) {
+  return axios.post('/api/employees', employee)
+}
+```
+
+Composable:
+
+`src/composables/useEmployees.js`
+
+```
+import { ref } from 'vue'
+import {
+  getEmployees,
+  createEmployee
+} from '@/services/employeeService'
+
+export function useEmployees() {
+  const employees = ref([])
+  const loading = ref(false)
+  const error = ref('')
+
+  async function fetchEmployees() {
+    loading.value = true
+    error.value = ''
+
+    try {
+      const response = await getEmployees()
+      employees.value = response.data
+    } catch {
+      error.value = 'Unable to load employees'
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function addEmployee(employee) {
+    const response = await createEmployee(employee)
+    employees.value.push(response.data)
+  }
+
+  return {
+    employees,
+    loading,
+    error,
+    fetchEmployees,
+    addEmployee
+  }
+}
+```
+
+The responsibilities are now clearer:
+
+| Layer       | Responsibility                           |
+| ----------- | ---------------------------------------- |
+| Component   | Displays UI and handles user interaction |
+| Composable  | Manages reusable Vue logic and state     |
+| Service     | Communicates with APIs                   |
+| Pinia store | Holds shared application state           |
+
+This is one possible architecture. You do not need every layer in every feature.
+
+## **Avoid oversized composables**
+
+A composable should have a clear purpose.
+
+Poor design:
+
+- `useEverything()`
+- One composable handling employees, authentication, notifications, and pagination.
+
+Better design:
+
+- `useEmployees()`
+- `useEmployeeSearch()`
+- `usePagination()`
+- `useNotifications()`
+
+Split code when the responsibilities become independent or difficult to maintain. Do not create dozens of tiny files without a practical reason.
+
+## **Real workplace ticket**
+
+**Ticket: ARCH-205**
+
+Refactoring
+
+Title: Refactor oversized employee page.
+
+Current problems:
+
+- Employee page has 600 lines.
+- API calls are inside the page.
+- Search logic is duplicated.
+- Multiple components implement their own pagination.
+
+Expected changes:
+
+- Move API calls into an employee service.
+- Extract employee logic into a composable.
+- Create a reusable pagination composable.
+- Keep UI responsibilities in components.
+- Verify existing behavior after refactoring.
+
+## **Exercises**
+
+A. What is a composable in Vue 3? Give three examples.
+
+B. Create a `useCounter()` composable with:
+
+- `count`
+- `increment()`
+- `decrement()`
+
+C. Why do two components calling the same `useCounter()` composable get separate counters in the example above?
+
+D. Which layer should contain Axios API calls in the architecture we studied?
+
+E. You have employee search logic duplicated in three components. How would you refactor it?
+
+F. Your employee page contains 600 lines. What steps would you take to improve its architecture?
+
+G. Should a composable always share state between components? Explain.
+
+H. Design a folder structure for an Employee Management System with employee list, employee form, API service, search composable, and Pinia store.
+
+## **Assessment**
+
+**1. What is the main purpose of a Vue composable?**
+
+Define HTML templates
+
+Reuse stateful Composition API logic
+
+Replace every component
+
+Create CSS styles
+
+**2. Where should reusable Axios request functions generally live in this architecture?**
+
+Template
+
+Service layer
+
+CSS file
+
+Router view template
+
+**3. Two components call a composable that creates a new ref inside its function. What happens?**
+
+They automatically share one ref
+
+Each call creates its own ref
+
+Vue throws an error
+
+The ref becomes global
+
+**4. Which tool is designed for application-wide shared state?**
+
+Pinia
+
+A local component ref
+
+A CSS variable
+
+A template ref
+
+**5. What is the best reason to split a large component?**
+
+To increase file count
+
+To separate responsibilities and improve maintainability
+
+To avoid using computed
+
+To eliminate all props
+
+## **All Exercise Answers**
+
+### **A. What is a composable in Vue 3?**
+
+A composable is a reusable JavaScript function that uses Vue Composition API features to share stateful logic between components.
+
+A composable name usually starts with `use`.
+
+Examples:
+
+- `useEmployees()` for employee data and operations.
+- `useCounter()` for counter logic.
+- `usePagination()` for reusable pagination logic.
+
+### **B. Create a useCounter() composable**
+
+File: `src/composables/useCounter.js`
+
+```
+import { ref } from 'vue'
+
+export function useCounter() {
+  const count = ref(0)
+
+  function increment() {
+    count.value++
+  }
+
+  function decrement() {
+    count.value--
+  }
+
+  return {
+    count,
+    increment,
+    decrement
+  }
+}
+```
+
+Use it in a component:
+
+```
+<script setup>
+import { useCounter } from '@/composables/useCounter'
+
+const {
+  count,
+  increment,
+  decrement
+} = useCounter()
+</script>
+
+<template>
+  <h2>Count: {{ count }}</h2>
+
+  <button @click="increment">
+    Increment
+  </button>
+
+  <button @click="decrement">
+    Decrement
+  </button>
+</template>
+```
+
+Output:
+
+- Initial count: 0
+- After increment: 1
+- After decrement: 0
+
+### **C. Why do two components get separate counters?**
+
+Consider:
+
+```
+import { ref } from 'vue'
+
+export function useCounter() {
+  const count = ref(0)
+
+  function increment() {
+    count.value++
+  }
+
+  return { count, increment }
+}
+```
+
+Component A:
+
+```
+const { count } = useCounter()
+```
+
+Component B:
+
+```
+const { count } = useCounter()
+```
+
+Each call executes the composable function again.
+
+Each execution creates a new `ref(0)`.
+
+Therefore:
+
+- Component A has its own counter.
+- Component B has its own counter.
+- Updating A does not update B.
+
+To share state, use Pinia or deliberately create shared state outside the composable function.
+
+### **D. Where should Axios API calls live?**
+
+Answer: Service layer.
+
+Example:
+
+File: `src/services/employeeService.js`
+
+```
+import axios from 'axios'
+
+export function getEmployees() {
+  return axios.get('/api/employees')
+}
+
+export function getEmployeeById(id) {
+  return axios.get(`/api/employees/${id}`)
+}
+
+export function createEmployee(employee) {
+  return axios.post('/api/employees', employee)
+}
+
+export function updateEmployee(id, employee) {
+  return axios.put(`/api/employees/${id}`, employee)
+}
+
+export function deleteEmployee(id) {
+  return axios.delete(`/api/employees/${id}`)
+}
+```
+
+Why?
+
+- Keeps API communication separate from UI.
+- Avoids repeating API URLs.
+- Makes API functions easier to test.
+- Makes future changes easier.
+
+The composable calls these service functions and manages Vue state.
+
+### **E. Search logic duplicated in three components**
+
+Create one reusable composable.
+
+File: `src/composables/useEmployeeSearch.js`
+
+```
+import { ref, computed } from 'vue'
+
+export function useEmployeeSearch(employees) {
+  const search = ref('')
+
+  const filteredEmployees = computed(() => {
+    return employees.value.filter(employee =>
+      employee.name
+        .toLowerCase()
+        .includes(search.value.toLowerCase())
+    )
+  })
+
+  return {
+    search,
+    filteredEmployees
+  }
+}
+```
+
+Use it in multiple components:
+
+```
+const {
+  search,
+  filteredEmployees
+} = useEmployeeSearch(employees)
+```
+
+Benefits:
+
+- One implementation of search logic.
+- Easier maintenance.
+- Less duplicated code.
+- Consistent search behavior.
+
+Each call has its own search state. If all components must use the same search value, move that state into a shared store or another deliberately shared state source.
+
+### **F. Employee page contains 600 lines. How would you improve it?**
+
+Follow these steps:
+
+1. Identify the responsibilities inside the component.
+2. Extract employee API calls into `employeeService.js`.
+3. Move employee state and operations into `useEmployees.js` or Pinia.
+4. Extract search logic into `useEmployeeSearch.js`.
+5. Extract pagination into `usePagination.js`.
+6. Split the UI into smaller components.
+7. Keep page-level coordination in `EmployeesView.vue`.
+8. Test existing functionality after each refactoring step.
+
+Example structure:
+
+```
+src/
+  components/
+    EmployeeTable.vue
+    EmployeeForm.vue
+    EmployeeSearch.vue
+    EmployeePagination.vue
+
+  views/
+    EmployeesView.vue
+
+  composables/
+    useEmployees.js
+    useEmployeeSearch.js
+    usePagination.js
+
+  services/
+    employeeService.js
+
+  stores/
+    employeeStore.js
+```
+
+Do not split components based only on line count. Split them when responsibilities are independent and the separation improves maintainability.
+
+### **G. Should a composable always share state?**
+
+No.
+
+There are two common patterns.
+
+Local state per call:
+
+```
+import { ref } from 'vue'
+
+export function useCounter() {
+  const count = ref(0)
+
+  return { count }
+}
+```
+
+Every call creates a separate counter.
+
+Shared state across calls:
+
+```
+import { ref } from 'vue'
+
+const count = ref(0)
+
+export function useSharedCounter() {
+  function increment() {
+    count.value++
+  }
+
+  return {
+    count,
+    increment
+  }
+}
+```
+
+Here, every call returns the same module-level `count`.
+
+Use Pinia when application-wide state needs centralized management, clear ownership, and DevTools support.
+
+### **H. Employee Management System folder structure**
+
+```
+src/
+│
+├── assets/
+│
+├── components/
+│   ├── EmployeeTable.vue
+│   ├── EmployeeForm.vue
+│   ├── EmployeeSearch.vue
+│   └── EmployeePagination.vue
+│
+├── views/
+│   ├── EmployeesView.vue
+│   ├── EmployeeDetailsView.vue
+│   └── EmployeeCreateView.vue
+│
+├── composables/
+│   ├── useEmployeeSearch.js
+│   ├── usePagination.js
+│   └── useEmployees.js
+│
+├── services/
+│   └── employeeService.js
+│
+├── stores/
+│   └── employeeStore.js
+│
+├── router/
+│   └── index.js
+│
+├── App.vue
+└── main.js
+```
+
+Purpose:
+
+| Folder      | Responsibility           |
+| ----------- | ------------------------ |
+| components  | Reusable UI components   |
+| views       | Route-level pages        |
+| composables | Reusable Vue logic       |
+| services    | API communication        |
+| stores      | Shared application state |
+| router      | Route configuration      |
+| assets      | Images, icons, styles    |
+
+## **Assessment Answers**
+
+| Question | Answer                                  | Explanation                                        |
+| -------- | --------------------------------------- | -------------------------------------------------- |
+| 1        | B. Reuse stateful Composition API logic | This is the main purpose of composables.           |
+| 2        | B. Service layer                        | Separates API communication from UI logic.         |
+| 3        | B. Each call creates its own ref        | The ref is created inside the composable function. |
+| 4        | A. Pinia                                | Manages shared application state.                  |
+| 5        | B. Separate responsibilities            | Improves readability, testing, and maintenance.    |
+
+## **Important interview questions**
+
+**What is the difference between a component and a composable?**
+
+- Component manages UI, template, styling, and component behavior.
+- Composable manages reusable stateful logic.
+- A composable does not require a template.
+
+**What is the difference between a composable and a Pinia store?**
+
+- A composable is a reusable logic function.
+- A Pinia store manages centralized shared application state.
+- A composable does not automatically share state.
+- Pinia provides a structured approach to shared state management.
+
+**Should every API call go inside a composable?**
+
+No. Keep API request functions in the service layer. Use composables to coordinate those requests with reactive state and reusable behavior.
+
+# **Testing with Vitest and Vue Test Utils**
+
+Today you will learn how to test Vue applications professionally.
+
+In real projects, developers do not rely only on manually clicking buttons and checking screens. They write automated tests to catch bugs before code reaches production.
+
+### **What you will learn**
+
+- Unit testing.
+- Integration testing.
+- End-to-end testing.
+- Vitest fundamentals.
+- Vue Test Utils.
+- Testing components and composables.
+- Testing props and emitted events.
+- Mocking API calls.
+- Testing asynchronous behavior.
+- Code coverage.
+
+## **What is software testing?**
+
+Software testing checks whether your application behaves as expected.
+
+Consider an Employee Management System.
+
+You have an employee form with:
+
+- Name.
+- Email.
+- Department.
+- Salary.
+- Submit button.
+
+You need to verify:
+
+- Does the form accept valid data?
+- Does it reject invalid email addresses?
+- Does clicking Submit emit the correct event?
+- Does the API request happen?
+- Does the UI display an error when the API fails?
+
+These are testing scenarios.
+
+## **Types of testing**
+
+| Type                | What it tests                   | Example            |
+| ------------------- | ------------------------------- | ------------------ |
+| Unit testing        | One small unit of logic         | Salary calculation |
+| Component testing   | One Vue component               | EmployeeForm       |
+| Integration testing | Multiple units working together | Form + service     |
+| End-to-end testing  | Complete user workflow          | Create employee    |
+
+Important distinction:
+
+- Unit tests focus on isolated logic.
+- Component tests check rendered behavior and user interactions.
+- Integration tests verify connected parts work together.
+- E2E tests simulate complete user workflows in a browser.
+
+Vitest and Vue Test Utils are commonly used for unit and component testing. Playwright or Cypress are common E2E options.
+
+## **What is Vitest?**
+
+**Vitest**
+
+A JavaScript testing framework designed to work closely with Vite.
+
+Vitest provides:
+
+- Test execution.
+- Assertions.
+- Mocking.
+- Code coverage.
+- Watch mode.
+- Setup and teardown hooks.
+
+## **Install Vitest**
+
+Inside your existing Vue project:
+
+```
+npm install -D vitest @vue/test-utils jsdom
+```
+
+Add scripts to `package.json`:
+
+```
+{
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "coverage": "vitest run --coverage"
+  }
+}
+```
+
+For coverage, install the matching provider:
+
+```
+npm install -D @vitest/coverage-v8
+```
+
+Create or update `vite.config.js`:
+
+```
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig({
+  plugins: [vue()],
+  test: {
+    environment: 'jsdom',
+    globals: true
+  }
+})
+```
+
+If your project already has a Vite configuration, preserve its existing settings and add the test configuration.
+
+## **Your first unit test**
+
+Suppose you have a salary calculation function.
+
+File: `src/utils/salary.js`
+
+```
+export function calculateAnnualSalary(monthlySalary) {
+  return monthlySalary * 12
+}
+```
+
+Test file: `src/utils/salary.test.js`
+
+```
+import { describe, it, expect } from 'vitest'
+import { calculateAnnualSalary } from './salary'
+
+describe('calculateAnnualSalary', () => {
+  it('calculates annual salary', () => {
+    const result = calculateAnnualSalary(50000)
+
+    expect(result).toBe(600000)
+  })
+})
+```
+
+Run:
+
+```
+npm run test:run
+```
+
+Expected result:
+
+```
+✓ calculates annual salary
+```
+
+### **Understand the testing functions**
+
+| Function         | Purpose                       |
+| ---------------- | ----------------------------- |
+| `describe()`     | Groups related tests          |
+| `it()`           | Defines one test case         |
+| `expect()`       | Checks a result               |
+| `toBe()`         | Checks exact equality         |
+| `toEqual()`      | Checks deep equality          |
+| `toContain()`    | Checks whether an item exists |
+| `toHaveLength()` | Checks array or string length |
+| `toThrow()`      | Checks whether code throws    |
+
+Example:
+
+```
+expect(10).toBe(10)
+
+expect({ name: 'Rahul' })
+  .toEqual({ name: 'Rahul' })
+
+expect(['HR', 'IT'])
+  .toContain('IT')
+
+expect([1, 2, 3])
+  .toHaveLength(3)
+```
+
+Use `toBe()` for primitive values and reference identity. Use `toEqual()` for comparing object and array contents.
+
+## **Testing a Vue component**
+
+Now create an employee card.
+
+File: `src/components/EmployeeCard.vue`
+
+```
+<script setup>
+defineProps({
+  employee: {
+    type: Object,
+    required: true
+  }
+})
+
+const emit = defineEmits(['delete'])
+</script>
+
+<template>
+  <div>
+    <h2>{{ employee.name }}</h2>
+    <p>{{ employee.department }}</p>
+
+    <button @click="emit('delete', employee.id)">
+      Delete
+    </button>
+  </div>
+</template>
+```
+
+Test file:
+
+`src/components/EmployeeCard.test.js`
+
+```
+import { describe, it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import EmployeeCard from './EmployeeCard.vue'
+
+describe('EmployeeCard', () => {
+  it('displays employee information', () => {
+    const wrapper = mount(EmployeeCard, {
+      props: {
+        employee: {
+          id: 1,
+          name: 'Rahul',
+          department: 'IT'
+        }
+      }
+    })
+
+    expect(wrapper.text()).toContain('Rahul')
+    expect(wrapper.text()).toContain('IT')
+  })
+
+  it('emits delete event when button is clicked', async () => {
+    const wrapper = mount(EmployeeCard, {
+      props: {
+        employee: {
+          id: 1,
+          name: 'Rahul',
+          department: 'IT'
+        }
+      }
+    })
+
+    await wrapper.find('button').trigger('click')
+
+    expect(wrapper.emitted('delete')).toEqual([[1]])
+  })
+})
+```
+
+### **What is Vue Test Utils?**
+
+**Vue Test Utils**
+
+The official low-level testing utility library for Vue components.
+
+Important methods:
+
+| Method            | Purpose                                          |
+| ----------------- | ------------------------------------------------ |
+| `mount()`         | Mounts a component for testing                   |
+| `shallowMount()`  | Mounts a component with child components stubbed |
+| `find()`          | Finds an element                                 |
+| `findComponent()` | Finds a component                                |
+| `trigger()`       | Simulates an event                               |
+| `setValue()`      | Changes an input value                           |
+| `props()`         | Reads component props                            |
+| `emitted()`       | Reads emitted events                             |
+| `text()`          | Reads rendered text                              |
+
+## **Testing form inputs**
+
+Consider this component:
+
+```
+<script setup>
+import { ref } from 'vue'
+
+const name = ref('')
+
+const emit = defineEmits(['submit'])
+
+function submitForm() {
+  if (!name.value.trim()) return
+
+  emit('submit', {
+    name: name.value
+  })
+}
+</script>
+
+<template>
+  <form @submit.prevent="submitForm">
+    <input v-model="name" placeholder="Employee name" />
+
+    <button type="submit">Save</button>
+  </form>
+</template>
+```
+
+Test:
+
+```
+import { describe, it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import EmployeeForm from './EmployeeForm.vue'
+
+describe('EmployeeForm', () => {
+  it('emits employee data when submitted', async () => {
+    const wrapper = mount(EmployeeForm)
+
+    await wrapper.find('input').setValue('Priya')
+    await wrapper.find('form').trigger('submit')
+
+    expect(wrapper.emitted('submit')).toEqual([
+      [{ name: 'Priya' }]
+    ])
+  })
+
+  it('does not submit an empty name', async () => {
+    const wrapper = mount(EmployeeForm)
+
+    await wrapper.find('form').trigger('submit')
+
+    expect(wrapper.emitted('submit')).toBeUndefined()
+  })
+})
+```
+
+Notice the use of `await`.
+
+Vue updates the component after interactions. Awaiting Vue Test Utils interactions ensures the associated update has been processed before your assertion.
+
+## **Testing computed properties**
+
+Composable:
+
+`src/composables/useEmployeeSearch.js`
+
+```
+import { ref, computed } from 'vue'
+
+export function useEmployeeSearch(employees) {
+  const search = ref('')
+
+  const filteredEmployees = computed(() => {
+    return employees.value.filter(employee =>
+      employee.name
+        .toLowerCase()
+        .includes(search.value.toLowerCase())
+    )
+  })
+
+  return {
+    search,
+    filteredEmployees
+  }
+}
+```
+
+Test:
+
+`src/composables/useEmployeeSearch.test.js`
+
+```
+import { describe, it, expect } from 'vitest'
+import { ref } from 'vue'
+import { useEmployeeSearch } from './useEmployeeSearch'
+
+describe('useEmployeeSearch', () => {
+  it('filters employees by name', () => {
+    const employees = ref([
+      { id: 1, name: 'Rahul' },
+      { id: 2, name: 'Priya' },
+      { id: 3, name: 'Arun' }
+    ])
+
+    const { search, filteredEmployees } =
+      useEmployeeSearch(employees)
+
+    search.value = 'pr'
+
+    expect(filteredEmployees.value).toEqual([
+      { id: 2, name: 'Priya' }
+    ])
+  })
+})
+```
+
+## **Mocking API calls**
+
+In real projects, you should not depend on a live backend for every unit test.
+
+Mocking lets you replace a real dependency with controlled test behavior.
+
+Suppose your component calls this service:
+
+`src/services/employeeService.js`
+
+```
+import axios from 'axios'
+
+export function getEmployees() {
+  return axios.get('/api/employees')
+}
+```
+
+Test the service:
+
+```
+import { describe, it, expect, vi } from 'vitest'
+import axios from 'axios'
+import { getEmployees } from './employeeService'
+
+vi.mock('axios')
+
+describe('getEmployees', () => {
+  it('calls employee API', async () => {
+    const employees = [
+      { id: 1, name: 'Rahul' }
+    ]
+
+    axios.get.mockResolvedValue({
+      data: employees
+    })
+
+    const response = await getEmployees()
+
+    expect(axios.get)
+      .toHaveBeenCalledWith('/api/employees')
+
+    expect(response.data).toEqual(employees)
+  })
+})
+```
+
+Important mocking methods:
+
+- `vi.fn()` creates a mock function.
+- `vi.mock()` mocks a module.
+- `vi.spyOn()` watches or replaces a method.
+- `mockResolvedValue()` provides a resolved Promise.
+- `mockRejectedValue()` provides a rejected Promise.
+- `vi.clearAllMocks()` clears mock call history.
+
+A mock tests how your code interacts with a dependency. It does not prove the real backend works.
+
+## **Testing asynchronous behavior**
+
+Suppose an API takes time to respond.
+
+You should test:
+
+- Loading state.
+- Successful response.
+- Error state.
+- Loading reset after completion.
+
+Example:
+
+```
+import { ref } from 'vue'
+import { describe, it, expect, vi } from 'vitest'
+
+async function loadEmployees(fetchEmployees, loading, employees) {
+  loading.value = true
+
+  try {
+    employees.value = await fetchEmployees()
+  } finally {
+    loading.value = false
+  }
+}
+
+describe('loadEmployees', () => {
+  it('loads employees and resets loading', async () => {
+    const loading = ref(false)
+    const employees = ref([])
+
+    const fetchEmployees = vi.fn().mockResolvedValue([
+      { id: 1, name: 'Rahul' }
+    ])
+
+    await loadEmployees(fetchEmployees, loading, employees)
+
+    expect(employees.value).toEqual([
+      { id: 1, name: 'Rahul' }
+    ])
+
+    expect(loading.value).toBe(false)
+  })
+})
+```
+
+## **Testing lifecycle and cleanup**
+
+If your component registers an event listener, timer, or subscription, verify cleanup when the component unmounts.
+
+Example component:
+
+```
+<script setup>
+import { onMounted, onUnmounted } from 'vue'
+
+function handleResize() {
+  console.log(window.innerWidth)
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+})
+</script>
+
+<template>
+  <div>Employee Dashboard</div>
+</template>
+```
+
+A component test can spy on `addEventListener` and `removeEventListener` to verify registration and cleanup.
+
+## **Code coverage**
+
+Code coverage measures how much of your code your tests execute.
+
+Common measurements:
+
+| Coverage  | Meaning                 |
+| --------- | ----------------------- |
+| Statement | Executed statements     |
+| Branch    | Executed decision paths |
+| Function  | Functions called        |
+| Line      | Lines executed          |
+
+Example:
+
+```
+npm run coverage
+```
+
+A high coverage percentage does not guarantee good tests. Your assertions must check meaningful behavior.
+
+## **Common workplace testing mistakes**
+
+- Testing only the happy path.
+- Forgetting error scenarios.
+- Testing implementation details instead of user-visible behavior.
+- Depending on a live backend in unit tests.
+- Not awaiting asynchronous interactions.
+- Leaving timers or event listeners active.
+- Writing tests that pass without checking the expected result.
+
+## **Real workplace ticket**
+
+**Ticket: TEST-206**
+
+Testing
+
+Title: Add automated tests for employee form.
+
+Requirements:
+
+- Verify employee name renders.
+- Verify empty name does not submit.
+- Verify valid form submission emits employee data.
+- Verify API success.
+- Verify API failure.
+- Verify loading state resets.
+
+Acceptance criteria:
+
+- Tests run through Vitest.
+- Component interactions use Vue Test Utils.
+- Tests do not require a live backend.
+
+## **Exercises**
+
+Try solving these before requesting the answers.
+
+A. Write a unit test for:
+
+```
+export function calculateMonthlySalary(annualSalary) {
+  return annualSalary / 12
+}
+```
+
+Test the input `600000`.
+
+B. What is the difference between `toBe()` and `toEqual()`?
+
+C. Write a component test that verifies an EmployeeCard displays the employee name Rahul.
+
+D. Write a test that verifies clicking the Delete button emits the employee ID `10`.
+
+E. Write a test that enters `Priya` into an input and verifies the component emits `{ name: 'Priya' }`.
+
+F. What is mocking? Why do we mock API calls in unit tests?
+
+G. A component has a loading state while fetching employees. What three scenarios should you test?
+
+H. What is the difference between unit testing, component testing, integration testing, and end-to-end testing?
+
+## **Assessment**
+
+**1. Which function checks whether an expected value matches an actual value in Vitest?**
+
+mount()
+
+expect()
+
+trigger()
+
+describe()
+
+**2. Which Vue Test Utils method simulates clicking a button?**
+
+setValue()
+
+props()
+
+trigger('click')
+
+emitted()
+
+**3. Which matcher checks the contents of objects and arrays?**
+
+toBe()
+
+toEqual()
+
+toContainText()
+
+toHaveBeenCalled()
+
+**4. What does vi.mock() do?**
+
+Creates a Vue component
+
+Mocks a module dependency
+
+Starts the Vite server
+
+Measures browser performance
+
+**5. Which test checks a complete user workflow in a browser?**
+
+Unit test
+
+Component test
+
+End-to-end test
+
+Type check
+
+# **All Exercise Answers**
+
+### **A. Unit test for calculateMonthlySalary()**
+
+Function:
+
+File: `src/utils/salary.js`
+
+```
+export function calculateMonthlySalary(annualSalary) {
+  return annualSalary / 12
+}
+```
+
+Test:
+
+File: `src/utils/salary.test.js`
+
+```
+import { describe, it, expect } from 'vitest'
+import { calculateMonthlySalary } from './salary'
+
+describe('calculateMonthlySalary', () => {
+  it('calculates monthly salary', () => {
+    const result = calculateMonthlySalary(600000)
+
+    expect(result).toBe(50000)
+  })
+})
+```
+
+Expected output:
+
+```
+✓ calculates monthly salary
+```
+
+Calculation:
+
+600000 / 12 = 50000.
+
+### **B. Difference between toBe() and toEqual()**
+
+`toBe()` checks exact equality. For objects, it checks whether both variables reference the same object.
+
+`toEqual()` compares object and array contents recursively.
+
+Example:
+
+```
+import { expect } from 'vitest'
+
+expect(10).toBe(10)
+
+const employee1 = {
+  id: 1,
+  name: 'Rahul'
+}
+
+const employee2 = {
+  id: 1,
+  name: 'Rahul'
+}
+
+expect(employee1).toEqual(employee2)
+```
+
+This passes because both objects contain the same values.
+
+But:
+
+```
+expect(employee1).toBe(employee2)
+```
+
+This fails because they are two different object references.
+
+Remember:
+
+- `toBe()` for primitive values and reference identity.
+- `toEqual()` for object and array contents.
+
+### **C. Test EmployeeCard displays Rahul**
+
+Component:
+
+`EmployeeCard.vue`
+
+```
+<script setup>
+defineProps({
+  employee: {
+    type: Object,
+    required: true
+  }
+})
+</script>
+
+<template>
+  <div>
+    <h2>{{ employee.name }}</h2>
+  </div>
+</template>
+```
+
+Test:
+
+`EmployeeCard.test.js`
+
+```
+import { describe, it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import EmployeeCard from './EmployeeCard.vue'
+
+describe('EmployeeCard', () => {
+  it('displays employee name', () => {
+    const wrapper = mount(EmployeeCard, {
+      props: {
+        employee: {
+          id: 1,
+          name: 'Rahul'
+        }
+      }
+    })
+
+    expect(wrapper.text()).toContain('Rahul')
+  })
+})
+```
+
+Explanation:
+
+- `mount()` renders the component.
+- `props` supplies employee data.
+- `wrapper.text()` reads rendered text.
+- `toContain()` checks whether Rahul appears.
+
+### **D. Test Delete button emits employee ID 10**
+
+Component:
+
+```
+<script setup>
+defineProps({
+  employee: {
+    type: Object,
+    required: true
+  }
+})
+
+const emit = defineEmits(['delete'])
+</script>
+
+<template>
+  <button @click="emit('delete', employee.id)">
+    Delete
+  </button>
+</template>
+```
+
+Test:
+
+```
+import { describe, it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import EmployeeCard from './EmployeeCard.vue'
+
+describe('EmployeeCard', () => {
+  it('emits delete event with employee ID', async () => {
+    const wrapper = mount(EmployeeCard, {
+      props: {
+        employee: {
+          id: 10,
+          name: 'Priya'
+        }
+      }
+    })
+
+    await wrapper.find('button').trigger('click')
+
+    expect(wrapper.emitted('delete')).toEqual([
+      [10]
+    ])
+  })
+})
+```
+
+Important:
+
+`wrapper.emitted('delete')` returns an array of event payload arrays.
+
+For this example:
+
+```
+[[10]]
+```
+
+The outer array represents emitted events. The inner array contains the arguments passed to each event.
+
+### **E. Test input and form submission**
+
+Component:
+
+`EmployeeForm.vue`
+
+```
+<script setup>
+import { ref } from 'vue'
+
+const name = ref('')
+
+const emit = defineEmits(['submit'])
+
+function submitForm() {
+  if (!name.value.trim()) return
+
+  emit('submit', {
+    name: name.value
+  })
+}
+</script>
+
+<template>
+  <form @submit.prevent="submitForm">
+    <input
+      v-model="name"
+      placeholder="Employee name"
+    />
+
+    <button type="submit">Save</button>
+  </form>
+</template>
+```
+
+Test:
+
+`EmployeeForm.test.js`
+
+```
+import { describe, it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import EmployeeForm from './EmployeeForm.vue'
+
+describe('EmployeeForm', () => {
+  it('submits employee name', async () => {
+    const wrapper = mount(EmployeeForm)
+
+    await wrapper.find('input').setValue('Priya')
+
+    await wrapper.find('form').trigger('submit')
+
+    expect(wrapper.emitted('submit')).toEqual([
+      [{ name: 'Priya' }]
+    ])
+  })
+})
+```
+
+Execution:
+
+1. `mount()` renders the form.
+2. `find('input')` locates the input.
+3. `setValue('Priya')` enters the name.
+4. `trigger('submit')` submits the form.
+5. `emitted('submit')` checks the emitted data.
+
+Expected payload:
+
+```
+{
+  name: 'Priya'
+}
+```
+
+### **F. What is mocking?**
+
+Mocking means replacing a real dependency with a controlled fake implementation during testing.
+
+Example:
+
+Your employee component calls:
+
+```
+axios.get('/api/employees')
+```
+
+Instead of calling the actual backend, you provide fake employee data.
+
+```
+import { vi } from 'vitest'
+import axios from 'axios'
+
+vi.mock('axios')
+
+axios.get.mockResolvedValue({
+  data: [
+    { id: 1, name: 'Rahul' }
+  ]
+})
+```
+
+Why mock API calls?
+
+- Tests do not depend on backend availability.
+- Tests run faster.
+- You control success and failure responses.
+- You test error handling.
+- You avoid modifying real employee records.
+
+Important: Mocking verifies frontend behavior against the mocked response. It does not verify the actual backend integration.
+
+### **G. Three loading-state scenarios**
+
+You should test these three scenarios:
+
+**Successful API response**
+
+Expected:
+
+- Loading becomes true while the request runs.
+- Employee data appears after success.
+- Loading becomes false.
+
+**Failed API response**
+
+Expected:
+
+- Loading becomes true while the request runs.
+- Error message appears.
+- Loading becomes false.
+
+**Empty API response**
+
+Expected:
+
+- Loading becomes true while the request runs.
+- Employee list becomes empty.
+- Empty-state message appears.
+- Loading becomes false.
+
+Example:
+
+```
+const employees = ref([])
+const loading = ref(false)
+const error = ref('')
+
+async function fetchEmployees() {
+  loading.value = true
+  error.value = ''
+
+  try {
+    const response = await getEmployees()
+
+    employees.value = response.data
+  } catch {
+    error.value = 'Unable to load employees'
+  } finally {
+    loading.value = false
+  }
+}
+```
+
+The `finally` block executes whether the request succeeds or fails.
+
+### **H. Difference between testing types**
+
+| Testing type        | Purpose                        | Employee Management example                  |
+| ------------------- | ------------------------------ | -------------------------------------------- |
+| Unit testing        | Tests one isolated function    | Calculate annual salary                      |
+| Component testing   | Tests one Vue component        | EmployeeForm validation                      |
+| Integration testing | Tests connected parts          | Form + service + store                       |
+| End-to-end testing  | Tests a complete user workflow | Login, create employee, verify employee list |
+
+Example workflow:
+
+- Unit: Check whether salary calculation is correct.
+- Component: Check whether the form emits employee data.
+- Integration: Check whether submitting the form updates the employee store.
+- E2E: Open the application, log in, create an employee, and verify the employee appears in the list.
+
+## **Assessment Answers**
+
+| Question | Answer                | Explanation                         |
+| -------- | --------------------- | ----------------------------------- |
+| 1        | B. `expect()`         | Creates assertions.                 |
+| 2        | C. `trigger('click')` | Simulates a button click.           |
+| 3        | B. `toEqual()`        | Compares object and array contents. |
+| 4        | B. `vi.mock()`        | Mocks a module dependency.          |
+| 5        | C. End-to-end test    | Checks a complete browser workflow. |
+
+## **Important interview questions**
+
+**What is the difference between Vitest and Vue Test Utils?**
+
+- Vitest runs tests and provides assertions, mocking, and coverage.
+- Vue Test Utils mounts Vue components and provides methods to interact with them.
+
+**Why do we use await with trigger() and setValue()?**
+
+Vue updates the DOM asynchronously. Awaiting these methods lets the associated Vue updates finish before assertions run.
+
+**What is code coverage?**
+
+It measures how much code your tests execute. High coverage alone does not prove that tests check the correct behavior.
+
+**What is the difference between mockResolvedValue and mockRejectedValue?**
+
+- `mockResolvedValue()` simulates a successful Promise.
+- `mockRejectedValue()` simulates a failed Promise.
+
+**Should you test every internal variable of a component?**
+
+No. Focus on observable behavior, rendered output, user interactions, emitted events, and important integration boundaries.
+
+# **Real-World API Integration and Debugging**
+
+Today you will learn how to integrate frontend applications with backend APIs and debug problems that occur in real production projects.
+
+## **API integration architecture**
+
+Consider your Employee Management System.
+
+When a user opens the employee page, the application follows this flow:
+
+**EmployeesView\.vue**
+
+User interaction and UI
+
+**useEmployees.js**
+
+Reactive state and business workflow
+
+**employeeService.js**
+
+API functions
+
+**Axios instance**
+
+Headers, interceptors, configuration
+
+**Backend API**
+
+Database and business operations
+
+Each layer has a different responsibility.
+
+## **Configure an Axios instance**
+
+Instead of creating a new Axios configuration in every component, create one reusable instance.
+
+Install Axios if your project does not already have it:
+
+```
+npm install axios
+```
+
+File: `src/services/api.js`
+
+```
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL,
+  timeout: 10000,
+  headers: {
+    'Content-Type': 'application/json'
+  }
+})
+
+export default api
+```
+
+Create an environment file:
+
+`.env.development`
+
+```
+VITE_API_BASE_URL=http://localhost:3000/api
+```
+
+Use it:
+
+```
+import api from './api'
+
+export function getEmployees() {
+  return api.get('/employees')
+}
+```
+
+The final request URL becomes:
+
+```
+http://localhost:3000/api/employees
+```
+
+Important:
+
+- Do not hardcode production and development URLs throughout your components.
+- Restart Vite after changing environment variables.
+- Variables prefixed with `VITE_` are exposed to browser code. Never put secrets or private API keys there.
+
+## **Request interceptors**
+
+A request interceptor runs before Axios sends a request.
+
+Common uses:
+
+- Adding authentication headers.
+- Adding request IDs.
+- Logging request information.
+- Setting common request metadata.
+
+Example:
+
+```
+api.interceptors.request.use(
+  config => {
+    const token = localStorage.getItem('accessToken')
+
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`
+    }
+
+    return config
+  },
+  error => {
+    return Promise.reject(error)
+  }
+)
+```
+
+Now every request using this Axios instance receives the authorization header when a token exists.
+
+Security note: This example demonstrates header handling. Storing sensitive tokens in localStorage exposes them to JavaScript and increases the impact of XSS. Secure HttpOnly cookie-based authentication is another common design.
+
+## **Response interceptors**
+
+A response interceptor runs when the server responds.
+
+Common uses:
+
+- Centralized error logging.
+- Handling unauthorized responses.
+- Extracting common response information.
+- Preserving error propagation.
+
+```
+api.interceptors.response.use(
+  response => {
+    return response
+  },
+  error => {
+    if (error.response?.status === 401) {
+      console.error('Authentication required')
+    }
+
+    return Promise.reject(error)
+  }
+)
+```
+
+Why return `Promise.reject(error)`?
+
+Because the component or composable still needs to handle the failure.
+
+If you swallow the error, calling code might incorrectly behave as though the request succeeded.
+
+## **HTTP status codes in real projects**
+
+| Status | Meaning               | Frontend action                  |
+| ------ | --------------------- | -------------------------------- |
+| 200    | OK                    | Display response                 |
+| 201    | Created               | Update UI after creation         |
+| 204    | No Content            | Handle successful empty response |
+| 400    | Bad Request           | Show validation or request error |
+| 401    | Unauthorized          | Ask user to authenticate         |
+| 403    | Forbidden             | Show access-denied message       |
+| 404    | Not Found             | Show missing-resource message    |
+| 409    | Conflict              | Resolve conflicting data         |
+| 422    | Unprocessable Content | Display field validation errors  |
+| 429    | Too Many Requests     | Apply appropriate retry/backoff  |
+| 500    | Internal Server Error | Show general server error        |
+
+Remember:
+
+- 401 means authentication is missing or invalid.
+- 403 means the server refuses access.
+- 409 often indicates a conflicting update.
+- 500 indicates a server-side failure.
+
+Frontend status handling does not replace backend authorization.
+
+## **Centralized API error handling**
+
+Different failures need different handling.
+
+```
+function getApiErrorMessage(error) {
+  if (error.response) {
+    const status = error.response.status
+
+    if (status === 401) {
+      return 'Please sign in again'
+    }
+
+    if (status === 403) {
+      return 'You do not have permission'
+    }
+
+    if (status === 404) {
+      return 'Employee not found'
+    }
+
+    if (status >= 500) {
+      return 'Server error. Please try again later'
+    }
+
+    return error.response.data?.message ||
+      'Request failed'
+  }
+
+  if (error.request) {
+    return 'Unable to reach the server'
+  }
+
+  return error.message || 'Unexpected error'
+}
+```
+
+The three important cases:
+
+- `error.response`: Server returned an HTTP response outside the accepted status range.
+- `error.request`: Request was sent, but no response was received.
+- Neither: An error occurred while configuring or preparing the request.
+
+## **Implement employee API services**
+
+File: `src/services/employeeService.js`
+
+```
+import api from './api'
+
+export function getEmployees(params = {}) {
+  return api.get('/employees', { params })
+}
+
+export function getEmployeeById(id) {
+  return api.get(`/employees/${id}`)
+}
+
+export function createEmployee(employee) {
+  return api.post('/employees', employee)
+}
+
+export function updateEmployee(id, employee) {
+  return api.put(`/employees/${id}`, employee)
+}
+
+export function deleteEmployee(id) {
+  return api.delete(`/employees/${id}`)
+}
+```
+
+This keeps your API functions in one place.
+
+## **Build a reusable employee API composable**
+
+Now connect your service layer to Vue reactive state.
+
+File: `src/composables/useEmployees.js`
+
+```
+import { ref } from 'vue'
+import {
+  getEmployees,
+  createEmployee,
+  deleteEmployee
+} from '@/services/employeeService'
+
+export function useEmployees() {
+  const employees = ref([])
+  const loading = ref(false)
+  const error = ref('')
+
+  async function fetchEmployees(params = {}) {
+    loading.value = true
+    error.value = ''
+
+    try {
+      const response = await getEmployees(params)
+      employees.value = response.data
+    } catch (err) {
+      error.value =
+        err.response?.data?.message ||
+        'Unable to load employees'
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function addEmployee(employee) {
+    error.value = ''
+
+    try {
+      const response = await createEmployee(employee)
+
+      employees.value.push(response.data)
+
+      return response.data
+    } catch (err) {
+      error.value = 'Unable to create employee'
+      throw err
+    }
+  }
+
+  async function removeEmployee(id) {
+    error.value = ''
+
+    try {
+      await deleteEmployee(id)
+
+      employees.value = employees.value.filter(
+        employee => employee.id !== id
+      )
+    } catch (err) {
+      error.value = 'Unable to delete employee'
+      throw err
+    }
+  }
+
+  return {
+    employees,
+    loading,
+    error,
+    fetchEmployees,
+    addEmployee,
+    removeEmployee
+  }
+}
+```
+
+Use it in a page:
+
+```
+<script setup>
+import { onMounted } from 'vue'
+import { useEmployees } from '@/composables/useEmployees'
+
+const {
+  employees,
+  loading,
+  error,
+  fetchEmployees,
+  removeEmployee
+} = useEmployees()
+
+onMounted(() => {
+  fetchEmployees()
+})
+</script>
+
+<template>
+  <p v-if="loading">Loading employees...</p>
+
+  <p v-else-if="error">{{ error }}</p>
+
+  <div v-else>
+    <div
+      v-for="employee in employees"
+      :key="employee.id"
+    >
+      {{ employee.name }}
+
+      <button @click="removeEmployee(employee.id)">
+        Delete
+      </button>
+    </div>
+  </div>
+</template>
+```
+
+This is a basic implementation. Production applications also need to consider stale responses, duplicate submissions, authorization, and refresh behavior.
+
+## **Pagination, filtering, and sorting**
+
+Suppose your backend has 1,000 employees.
+
+Downloading all 1,000 records every time is inefficient.
+
+Instead, request only the required records.
+
+Example API request:
+
+```
+GET /api/employees?page=1&limit=10&department=IT&sortBy=name&order=asc
+```
+
+Service:
+
+```
+export function getEmployees(params) {
+  return api.get('/employees', { params })
+}
+```
+
+Call:
+
+```
+await getEmployees({
+  page: 1,
+  limit: 10,
+  department: 'IT',
+  sortBy: 'name',
+  order: 'asc'
+})
+```
+
+Possible backend response:
+
+```
+{
+  items: [
+    { id: 1, name: 'Arun', department: 'IT' },
+    { id: 2, name: 'Priya', department: 'IT' }
+  ],
+  total: 42,
+  page: 1,
+  limit: 10,
+  totalPages: 5
+}
+```
+
+Your UI should use the backend's pagination metadata.
+
+Important interview point:
+
+- Client-side pagination divides data already loaded into the browser.
+- Server-side pagination asks the backend for a specific page.
+- Large datasets usually benefit from server-side pagination.
+
+## **Cancel unnecessary API requests**
+
+Consider an employee search box.
+
+The user types:
+
+```
+R
+Ra
+Rah
+Rahul
+```
+
+Four requests might start.
+
+An earlier request could finish after the latest request and overwrite the newer results.
+
+Use `AbortController`.
+
+Update your service:
+
+```
+export function searchEmployees(query, signal) {
+  return api.get('/employees/search', {
+    params: { query },
+    signal
+  })
+}
+```
+
+Composable:
+
+```
+import { ref, watch } from 'vue'
+import { searchEmployees } from '@/services/employeeService'
+
+export function useEmployeeSearch() {
+  const search = ref('')
+  const results = ref([])
+  const loading = ref(false)
+  const error = ref('')
+
+  watch(search, (query, oldQuery, onCleanup) => {
+    const controller = new AbortController()
+
+    onCleanup(() => {
+      controller.abort()
+    })
+
+    if (!query.trim()) {
+      results.value = []
+      loading.value = false
+      return
+    }
+
+    loading.value = true
+    error.value = ''
+
+    searchEmployees(query, controller.signal)
+      .then(response => {
+        results.value = response.data
+      })
+      .catch(err => {
+        if (err.code !== 'ERR_CANCELED') {
+          error.value = 'Search failed'
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          loading.value = false
+        }
+      })
+  })
+
+  return {
+    search,
+    results,
+    loading,
+    error
+  }
+}
+```
+
+This cancels the previous request when the search changes.
+
+For a polished search experience, combine cancellation with debouncing. Cancellation and debouncing solve different problems:
+
+- Debouncing reduces how often requests start.
+- Cancellation stops requests that are no longer needed.
+
+## **Handle multiple API requests**
+
+Suppose your dashboard needs:
+
+- Employee list.
+- Department list.
+- Employee statistics.
+
+These requests are independent.
+
+Use `Promise.all()`:
+
+```
+async function loadDashboard() {
+  try {
+    const [
+      employeeResponse,
+      departmentResponse,
+      statisticsResponse
+    ] = await Promise.all([
+      getEmployees(),
+      getDepartments(),
+      getEmployeeStatistics()
+    ])
+
+    employees.value = employeeResponse.data
+    departments.value = departmentResponse.data
+    statistics.value = statisticsResponse.data
+
+  } catch (error) {
+    console.error('Dashboard loading failed', error)
+  }
+}
+```
+
+`Promise.all()`:
+
+- Runs the requests concurrently.
+- Resolves when all succeed.
+- Rejects when one rejects.
+
+If each request should succeed or fail independently, use `Promise.allSettled()`.
+
+Example:
+
+```
+const results = await Promise.allSettled([
+  getEmployees(),
+  getDepartments(),
+  getEmployeeStatistics()
+])
+
+results.forEach((result, index) => {
+  if (result.status === 'fulfilled') {
+    console.log('Request succeeded', index)
+  } else {
+    console.error('Request failed', index, result.reason)
+  }
+})
+```
+
+## **Debug API failures like a professional**
+
+Suppose the employee list is blank.
+
+Do not immediately change your Vue code.
+
+Follow this debugging sequence:
+
+1. **Check the browser console**
+
+   Look for JavaScript errors and failed Promise handling.
+2. **Open Network tab**
+
+   Inspect the request URL, method, status, headers, payload, and response.
+3. **Check authentication**
+
+   Verify whether the request includes the expected authentication credentials.
+4. **Check backend response**
+
+   Confirm the response structure matches what your frontend expects.
+5. **Check Vue state**
+
+   Verify whether the response is assigned to the correct reactive variable.
+6. **Reproduce and verify**
+
+   Reproduce the issue, fix its root cause, and retest success and failure cases.
+
+### **Common production API problems**
+
+| Problem              | What to investigate                      |
+| -------------------- | ---------------------------------------- |
+| 401                  | Expired or missing authentication        |
+| 403                  | User permissions                         |
+| 404                  | Incorrect endpoint or missing resource   |
+| 500                  | Backend logs and server failure          |
+| CORS error           | Backend CORS configuration               |
+| Request timeout      | Server response time and network         |
+| Empty list           | Response structure and filters           |
+| Duplicate records    | Repeated submissions or requests         |
+| Old search results   | Request cancellation and stale responses |
+| Incorrect pagination | Page and total-count metadata            |
+
+Remember: CORS is enforced by the browser. Changing frontend JavaScript does not replace the required backend CORS configuration.
+
+## **Production debugging scenario**
+
+**Ticket: API-207**
+
+Production bug
+
+Title: Employee search displays outdated results.
+
+Reported behavior:
+
+- User searches for Rahul.
+- User quickly changes the search to Priya.
+- Priya's results appear.
+- Rahul's results appear afterward and replace Priya's results.
+
+Root cause:
+
+Multiple requests run concurrently. An older request finishes later and overwrites newer data.
+
+Expected solution:
+
+- Use AbortController.
+- Cancel the previous request.
+- Handle cancellation separately from actual API errors.
+- Ensure only the latest request updates the UI.
+
+## **Exercises**
+
+Try these before requesting the solutions.
+
+A. Create an Axios instance with:
+
+- Base URL from an environment variable.
+- 10-second timeout.
+- JSON content type.
+
+B. Write a request interceptor that adds a Bearer token from localStorage.
+
+C. Write a response interceptor that handles HTTP 401 and rejects the error.
+
+D. Write an API service function to fetch an employee by ID.
+
+E. An API returns HTTP 403. What does it mean? How should the frontend respond?
+
+F. What is the difference between `Promise.all()` and `Promise.allSettled()`?
+
+G. A user types Rahul, but older search results appear after newer results. Explain the problem and provide a solution.
+
+H. Your employee dashboard requires three independent API calls. Write code using `Promise.all()`.
+
+I. Your API request returns 200, but the employee list is empty. Explain how you would debug it.
+
+J. Explain the difference between client-side and server-side pagination.
+
+## **Assessment**
+
+**1. What is the purpose of an Axios request interceptor?**
+
+Modify the Vue template
+
+Add headers before sending a request
+
+Render API response data
+
+Create Vue components
+
+**2. What does HTTP 403 mean?**
+
+Authentication is missing
+
+Access is forbidden
+
+Resource was not found
+
+Server returned success
+
+**3. What happens when one request rejects inside Promise.all()?**
+
+All promises automatically cancel
+
+The combined Promise rejects
+
+The failed request is ignored
+
+The remaining results are returned as an array
+
+**4. Which API helps cancel an unnecessary Axios request?**
+
+setTimeout()
+
+AbortController
+
+localStorage
+
+computed()
+
+**5. Which pagination approach is generally better for a large dataset?**
+
+Load all records into the browser
+
+Server-side pagination
+
+Remove pagination
+
+Use only CSS pagination
+
+# **All Exercise Answers**
+
+### **A. Create an Axios instance**
+
+File: `src/services/api.js`
+
+```
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL,
+  timeout: 10000,
+  headers: {
+    'Content-Type': 'application/json'
+  }
+})
+
+export default api
+```
+
+Environment file: `.env.development`
+
+```
+VITE_API_BASE_URL=http://localhost:3000/api
+```
+
+Explanation:
+
+- `baseURL`: Common backend URL.
+- `timeout`: Request timeout after 10 seconds.
+- `headers`: Sends JSON content type.
+- `axios.create()`: Creates a reusable Axios instance.
+
+### **B. Request interceptor with Bearer token**
+
+File: `src/services/api.js`
+
+```
+api.interceptors.request.use(
+  config => {
+    const token = localStorage.getItem('accessToken')
+
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`
+    }
+
+    return config
+  },
+  error => {
+    return Promise.reject(error)
+  }
+)
+```
+
+Explanation:
+
+1. Interceptor executes before the request.
+2. Reads the access token.
+3. Adds it to the Authorization header.
+4. Returns the updated configuration.
+
+Example request header:
+
+```
+Authorization: Bearer abc123
+```
+
+Security note: This is a basic example. For sensitive authentication tokens, consider secure HttpOnly cookie-based authentication. Local storage exposes tokens to JavaScript.
+
+### **C. Response interceptor handling HTTP 401**
+
+```
+api.interceptors.response.use(
+  response => {
+    return response
+  },
+  error => {
+    if (error.response?.status === 401) {
+      console.error('Authentication required')
+
+      // Trigger your application's authentication flow.
+    }
+
+    return Promise.reject(error)
+  }
+)
+```
+
+Explanation:
+
+- Successful responses pass through.
+- A 401 response triggers centralized authentication handling.
+- `Promise.reject(error)` forwards the error to the calling component or composable.
+
+Do not silently swallow errors.
+
+### **D. Fetch an employee by ID**
+
+File: `src/services/employeeService.js`
+
+```
+import api from './api'
+
+export function getEmployeeById(id) {
+  return api.get(`/employees/${id}`)
+}
+```
+
+Usage:
+
+```
+async function loadEmployee(id) {
+  try {
+    const response = await getEmployeeById(id)
+
+    console.log(response.data)
+  } catch (error) {
+    console.error('Unable to fetch employee', error)
+  }
+}
+
+loadEmployee(10)
+```
+
+Request URL:
+
+```
+GET /api/employees/10
+```
+
+### **E. API returns HTTP 403**
+
+403 means Forbidden.
+
+The server understood the request but refuses access.
+
+Example:
+
+An employee with normal permissions tries to access an administrator-only page.
+
+Frontend response:
+
+```
+try {
+  const response = await getEmployeeSalary()
+
+  salary.value = response.data
+} catch (error) {
+  if (error.response?.status === 403) {
+    errorMessage.value =
+      'You do not have permission to access this information'
+  }
+}
+```
+
+Remember:
+
+| Status | Meaning                           |
+| ------ | --------------------------------- |
+| 401    | Authentication missing or invalid |
+| 403    | Access forbidden                  |
+
+The backend must enforce permissions. Hiding a button in Vue is not sufficient security.
+
+### **F. Promise.all() vs Promise.allSettled()**
+
+`Promise.all()`
+
+- Runs multiple promises concurrently.
+- Resolves when every promise succeeds.
+- Rejects as soon as one promise rejects.
+- Does not automatically cancel the remaining requests.
+
+Example:
+
+```
+const [employees, departments] = await Promise.all([
+  getEmployees(),
+  getDepartments()
+])
+```
+
+`Promise.allSettled()`
+
+- Runs multiple promises concurrently.
+- Waits until every promise settles.
+- Returns the outcome of each promise.
+- Allows individual success and failure handling.
+
+Example:
+
+```
+const results = await Promise.allSettled([
+  getEmployees(),
+  getDepartments()
+])
+
+results.forEach(result => {
+  if (result.status === 'fulfilled') {
+    console.log(result.value.data)
+  } else {
+    console.error(result.reason)
+  }
+})
+```
+
+Comparison:
+
+| Feature                           | Promise.all | Promise.allSettled |
+| --------------------------------- | ----------- | ------------------ |
+| Concurrent execution              | Yes         | Yes                |
+| Waits for every promise to settle | No          | Yes                |
+| Rejects if one fails              | Yes         | No                 |
+| Individual result handling        | Limited     | Yes                |
+
+Use `Promise.all()` when every result is required.
+
+Use `Promise.allSettled()` when each request can succeed or fail independently.
+
+### **G. Older search results replace newer results**
+
+Problem:
+
+The user types:
+
+```
+R
+Ra
+Rah
+Rahul
+```
+
+Multiple API requests start.
+
+Suppose:
+
+- Request 1 takes 3 seconds.
+- Request 2 takes 2 seconds.
+- Request 3 takes 1 second.
+- Request 4 takes 0.5 seconds.
+
+Request 4 finishes first, but request 1 might finish last.
+
+The older response overwrites the latest search results.
+
+This is a race condition.
+
+Solution: AbortController.
+
+Service:
+
+```
+export function searchEmployees(query, signal) {
+  return api.get('/employees/search', {
+    params: { query },
+    signal
+  })
+}
+```
+
+Composable:
+
+```
+import { ref, watch } from 'vue'
+import { searchEmployees } from '@/services/employeeService'
+
+export function useEmployeeSearch() {
+  const search = ref('')
+  const results = ref([])
+  const loading = ref(false)
+
+  watch(search, (query, oldQuery, onCleanup) => {
+    const controller = new AbortController()
+
+    onCleanup(() => {
+      controller.abort()
+    })
+
+    if (!query.trim()) {
+      results.value = []
+      loading.value = false
+      return
+    }
+
+    loading.value = true
+
+    searchEmployees(query, controller.signal)
+      .then(response => {
+        results.value = response.data
+      })
+      .catch(error => {
+        if (error.code !== 'ERR_CANCELED') {
+          console.error(error)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          loading.value = false
+        }
+      })
+  })
+
+  return {
+    search,
+    results,
+    loading
+  }
+}
+```
+
+Why this works:
+
+- Search changes trigger the watcher.
+- Previous requests are cancelled.
+- Only the latest active request updates the results.
+
+For better performance, add debouncing to reduce the number of requests started.
+
+### **H. Dashboard with three independent API requests**
+
+Suppose the dashboard needs:
+
+- Employees.
+- Departments.
+- Employee statistics.
+
+Implementation:
+
+```
+import { ref } from 'vue'
+
+const employees = ref([])
+const departments = ref([])
+const statistics = ref(null)
+
+async function loadDashboard() {
+  try {
+    const [
+      employeeResponse,
+      departmentResponse,
+      statisticsResponse
+    ] = await Promise.all([
+      getEmployees(),
+      getDepartments(),
+      getEmployeeStatistics()
+    ])
+
+    employees.value = employeeResponse.data
+    departments.value = departmentResponse.data
+    statistics.value = statisticsResponse.data
+
+  } catch (error) {
+    console.error('Dashboard loading failed', error)
+  }
+}
+```
+
+All three requests start concurrently.
+
+The assignments happen after all three succeed.
+
+### **I. API returns 200, but employee list is empty**
+
+Follow this debugging process:
+
+**Check the Network tab**
+
+- Open browser DevTools.
+- Select Network.
+- Find the employee API request.
+- Inspect its response body.
+
+**Check the response structure**
+
+Perhaps the backend returns:
+
+```
+{
+  data: {
+    items: [
+      { id: 1, name: 'Rahul' }
+    ]
+  }
+}
+```
+
+But your frontend expects:
+
+```
+employees.value = response.data
+```
+
+This assigns the entire object instead of the employee array.
+
+Correct assignment:
+
+```
+employees.value = response.data.items
+```
+
+**Check filters and query parameters**
+
+The backend might return an empty list because the department or search filter is incorrect.
+
+**Check Vue reactivity**
+
+Verify that the template reads the correct ref:
+
+```
+console.log(employees.value)
+```
+
+**Check template rendering**
+
+```
+<div v-for="employee in employees" :key="employee.id">
+  {{ employee.name }}
+</div>
+```
+
+A successful HTTP status does not guarantee the response contains the data your UI expects.
+
+### **J. Client-side vs server-side pagination**
+
+Client-side pagination:
+
+The browser downloads all records and divides them into pages.
+
+Example:
+
+```
+const pageSize = 10
+const currentPage = ref(1)
+
+const paginatedEmployees = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+
+  return employees.value.slice(
+    start,
+    start + pageSize
+  )
+})
+```
+
+Server-side pagination:
+
+The frontend requests only the required page.
+
+Example:
+
+```
+const response = await getEmployees({
+  page: 1,
+  limit: 10
+})
+
+employees.value = response.data.items
+```
+
+Comparison:
+
+| Feature          | Client-side                 | Server-side           |
+| ---------------- | --------------------------- | --------------------- |
+| Data loading     | All records                 | Requested page        |
+| Pagination logic | Frontend                    | Backend               |
+| Large datasets   | Less suitable               | More suitable         |
+| Network usage    | Larger initial transfer     | Smaller page requests |
+| Backend support  | Not required for pagination | Required              |
+
+For thousands of employee records, server-side pagination is generally the better approach.
+
+## **Assessment Answers**
+
+| Question | Answer                                  | Explanation                                        |
+| -------- | --------------------------------------- | -------------------------------------------------- |
+| 1        | B. Add headers before sending a request | Request interceptor runs before the request.       |
+| 2        | B. Access is forbidden                  | HTTP 403 means the server refuses access.          |
+| 3        | B. Combined Promise rejects             | Promise.all rejects when one promise rejects.      |
+| 4        | B. AbortController                      | Provides request cancellation through AbortSignal. |
+| 5        | B. Server-side pagination               | Loads only the requested records.                  |
+
+## **Important interview questions**
+
+**What is an Axios interceptor?**
+
+A function that runs before a request or after a response. It helps centralize authentication headers, logging, and error handling.
+
+**What is a race condition in API integration?**
+
+A race condition occurs when concurrent operations finish in an unexpected order and an outdated result overwrites newer data.
+
+**Why use AbortController?**
+
+To cancel requests that are no longer needed and prevent outdated responses from affecting the UI.
+
+**What is the difference between debouncing and throttling?**
+
+- Debouncing waits until activity stops for a specified interval.
+- Throttling limits how often a function executes during continuous activity.
+
+**How do you debug a failed API request?**
+
+Check the Console, Network tab, URL, request headers, payload, HTTP status, response body, and frontend state assignment.
+
+# **Performance, Security and Production Scenarios**
+
+Today's goal is to handle real production issues expected from a frontend developer with 2–5 years of experience.
+
+You will work through realistic Employee Management System scenarios.
+
+## **Performance optimization**
+
+### **Identify performance problems**
+
+Suppose your Employee Management System displays 5,000 employee records.
+
+The page becomes slow when:
+
+- Typing in the search field.
+- Changing departments.
+- Opening employee details.
+- Scrolling through the employee list.
+
+Before changing code, identify the bottleneck.
+
+Use these tools:
+
+| Tool               | Purpose                            |
+| ------------------ | ---------------------------------- |
+| Chrome Performance | Find slow JavaScript and rendering |
+| Vue DevTools       | Inspect component updates          |
+| Lighthouse         | Audit page performance             |
+| Network tab        | Find slow API requests             |
+| Memory tab         | Investigate memory usage           |
+
+### **Avoid unnecessary computed calculations**
+
+Bad:
+
+```
+const employees = ref([])
+
+function getActiveEmployees() {
+  return employees.value.filter(
+    employee => employee.status === 'Active'
+  )
+}
+```
+
+If the template calls this function repeatedly, the filtering runs repeatedly.
+
+Better:
+
+```
+const activeEmployees = computed(() => {
+  return employees.value.filter(
+    employee => employee.status === 'Active'
+  )
+})
+```
+
+Why?
+
+- Computed properties cache their result.
+- Vue recalculates when their dependencies change.
+- Repeated template access does not repeat the calculation while dependencies remain unchanged.
+
+### **Debounce search requests**
+
+Problem: Every keystroke triggers an API request.
+
+Better:
+
+```
+import { ref, watch, onUnmounted } from 'vue'
+
+const search = ref('')
+let timer
+
+watch(search, query => {
+  clearTimeout(timer)
+
+  timer = setTimeout(() => {
+    fetchEmployees(query)
+  }, 400)
+})
+
+onUnmounted(() => {
+  clearTimeout(timer)
+})
+```
+
+The API request starts after the user stops typing for 400 milliseconds.
+
+For production, combine debouncing with AbortController so an older request does not overwrite newer results.
+
+### **Virtual scrolling**
+
+Problem: Rendering thousands of employee rows creates a large DOM.
+
+Solution: Virtual scrolling.
+
+It renders only the visible rows and a small buffer.
+
+Use it when:
+
+- Lists contain many records.
+- Pagination is not suitable for the interaction.
+- Users need continuous scrolling.
+
+Libraries include Vue Virtual Scroller.
+
+### **Lazy loading**
+
+Load a page only when the user opens it.
+
+```
+const EmployeeReports = () =>
+  import('@/views/EmployeeReports.vue')
+```
+
+For Vue Router:
+
+```
+{
+  path: '/reports',
+  component: () => import('@/views/EmployeeReports.vue')
+}
+```
+
+This reduces the initial JavaScript bundle.
+
+## **Production security**
+
+### **Cross-Site Scripting (XSS)**
+
+XSS occurs when an attacker injects malicious script content into a page.
+
+Risky:
+
+```
+<div v-html="employee.description"></div>
+```
+
+If the description contains untrusted HTML, it might execute malicious content.
+
+Safer for ordinary text:
+
+```
+<div>{{ employee.description }}</div>
+```
+
+If rich HTML is required, sanitize it with a trusted sanitizer such as DOMPurify.
+
+```
+import DOMPurify from 'dompurify'
+
+const safeHtml = DOMPurify.sanitize(
+  employee.description
+)
+```
+
+Remember:
+
+- Vue interpolation escapes text.
+- `v-html` requires extra care.
+- Never trust user-provided HTML.
+
+### **Cross-Site Request Forgery (CSRF)**
+
+CSRF tricks a browser into sending an unwanted authenticated request to a website.
+
+This is especially relevant when authentication uses cookies.
+
+Common protections:
+
+- SameSite cookie settings.
+- CSRF tokens.
+- Backend origin checks.
+- Secure cookie configuration.
+
+CORS is not a replacement for CSRF protection.
+
+### **Authentication vs authorization**
+
+Authentication answers:
+
+Who are you?
+
+Authorization answers:
+
+What are you allowed to do?
+
+Example:
+
+- Login confirms the employee's identity.
+- Authorization determines whether the employee can view salary details.
+
+Frontend route guards improve navigation experience. The backend must enforce access permissions on every protected operation.
+
+### **Never expose secrets in frontend code**
+
+Incorrect:
+
+```
+const API_SECRET = 'my-secret-key'
+```
+
+Anything bundled into frontend JavaScript is visible to users.
+
+Also remember:
+
+- Vite variables prefixed with `VITE_` are exposed to browser code.
+- Never store private API keys in frontend environment variables.
+- Keep private keys and database credentials on the backend.
+
+## **Production debugging scenarios**
+
+### **Scenario: API works locally but fails in production**
+
+Check:
+
+- Production API base URL.
+- Environment variable configuration.
+- HTTPS and mixed-content errors.
+- CORS configuration.
+- Authentication cookie domain and settings.
+- Backend availability.
+- Network requests in production DevTools.
+
+Example:
+
+Your local application calls:
+
+```
+http://localhost:3000/api/employees
+```
+
+But the deployed application must call the correct production API URL.
+
+### **Scenario: Page becomes slower after navigation**
+
+Possible causes:
+
+- Event listeners not removed.
+- Timers not cleared.
+- WebSocket connections remain open.
+- Large data structures remain referenced.
+- Components repeatedly mount and perform unnecessary API requests.
+
+Example cleanup:
+
+```
+import {
+  onMounted,
+  onUnmounted
+} from 'vue'
+
+function handleResize() {
+  console.log('Window resized')
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+})
+```
+
+### **Scenario: Users submit the same form twice**
+
+Prevent duplicate submissions.
+
+```
+const saving = ref(false)
+
+async function saveEmployee() {
+  if (saving.value) return
+
+  saving.value = true
+
+  try {
+    await createEmployee(employee.value)
+  } catch (error) {
+    console.error(error)
+  } finally {
+    saving.value = false
+  }
+}
+```
+
+Template:
+
+```
+<button :disabled="saving" @click="saveEmployee">
+  {{ saving ? 'Saving...' : 'Save Employee' }}
+</button>
+```
+
+The backend should also protect against duplicate operations where necessary. A disabled button alone does not guarantee exactly-once processing.
+
+### **Scenario: Production shows a blank page**
+
+Debug in this order:
+
+- Check the browser Console.
+- Check failed JavaScript files in Network.
+- Verify the production build.
+- Check environment variables.
+- Inspect router configuration and deployment fallback rules.
+- Check runtime errors and API failures.
+- Verify that deployed asset paths are correct.
+
+## **Production incident workflow**
+
+Imagine your team receives this Jira ticket:
+
+**BUG-208**
+
+High priority
+
+**Issue:** Employee list becomes slow after repeated searches.
+
+**Expected:** Search results should update quickly and accurately.
+
+**Actual:** Older results sometimes replace newer results. The page also makes excessive API requests.
+
+**Your responsibility:** Investigate, fix, test and submit the change for review.
+
+Follow this workflow:
+
+1. **Reproduce the issue**
+
+   Enter different search terms quickly. Observe the Network tab.
+2. **Identify the cause**
+
+   Check repeated requests, request completion order and component rendering.
+3. **Implement the fix**
+
+   Use debouncing and AbortController.
+4. **Test the fix**
+
+   Check rapid searches, empty input, API errors and component unmounting.
+5. **Review the code**
+
+   Check cleanup, error handling, loading state and TypeScript types.
+6. **Commit and raise a pull request**
+
+   Include the Jira ticket ID and explain the fix.
+
+Example commit:
+
+```
+git add .
+git commit -m "BUG-208 Fix employee search race condition"
+git push origin feature/BUG-208-search-fix
+```
+
+## **Exercises**
+
+Try these before checking the answers.
+
+### **Exercise A: Performance**
+
+An employee list renders 4,000 records. Scrolling becomes slow.
+
+Which technique would you choose, and why?
+
+### **Exercise B: Computed**
+
+Rewrite this code using computed:
+
+```
+const activeCount = () => {
+  return employees.value.filter(
+    employee => employee.status === 'Active'
+  ).length
+}
+```
+
+### **Exercise C: Debouncing**
+
+Write a Vue watcher that waits 500 milliseconds after the user stops typing before calling `searchEmployees()`.
+
+Remember to clean up the timer.
+
+### **Exercise D: Security**
+
+A developer displays employee descriptions using:
+
+```
+<div v-html="employee.description"></div>
+```
+
+Explain the security risk and provide a safer approach.
+
+### **Exercise E: Authentication**
+
+A user can open an administrator page by manually entering its URL, even though the administrator menu is hidden.
+
+Explain the problem and how to fix it.
+
+### **Exercise F: Production debugging**
+
+Your application works locally but API requests fail after deployment.
+
+List five things you would investigate.
+
+### **Exercise G: Memory leak**
+
+A component registers a `setInterval()` timer. The user navigates away, but the timer continues running.
+
+Write the cleanup code.
+
+### **Exercise H: Duplicate submission**
+
+A user clicks Save multiple times before the API responds.
+
+Implement a solution using a loading flag.
+
+## **Assessment**
+
+**1. Which technique reduces the number of API requests while a user types?**
+
+Virtual scrolling
+
+Debouncing
+
+Code splitting
+
+Memoization
+
+**2. Which Vue directive requires extra care when rendering untrusted HTML?**
+
+v-if
+
+v-for
+
+v-html
+
+v-show
+
+**3. Where must employee salary permissions be enforced?**
+
+Only in Vue Router
+
+Only by hiding buttons
+
+On the backend for protected operations
+
+Only in localStorage
+
+**4. What is the main purpose of virtual scrolling?**
+
+Render only visible list items and a buffer
+
+Cache API responses permanently
+
+Prevent all network requests
+
+Convert JavaScript into TypeScript
+
+**5. What should happen to a component's interval when it unmounts?**
+
+Keep running
+
+Clear the interval
+
+Restart it
+
+Move it to localStorage
+
+## **Interview questions**
+
+- How do you investigate a slow Vue application?
+- What is the difference between debouncing and throttling?
+- How do you prevent XSS in Vue?
+- Why are frontend route guards insufficient for authorization?
+- How do you identify and fix memory leaks?
+- How do you prevent duplicate API submissions?
+- What steps do you follow when an application fails in production?
+
+# **All Exercise Answers**
+
+## **Exercise A: Performance**
+
+Problem: An employee list renders 4,000 records, and scrolling becomes slow.
+
+Best solution: Virtual scrolling.
+
+Why?
+
+- Rendering thousands of DOM elements increases browser workload.
+- Virtual scrolling renders only visible rows and a small buffer.
+- It reduces DOM size and improves scrolling performance.
+
+Example using Vue Virtual Scroller:
+
+```
+npm install vue-virtual-scroller
+```
+
+```
+<script setup>
+import { RecycleScroller } from 'vue-virtual-scroller'
+import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
+
+defineProps({
+  employees: {
+    type: Array,
+    required: true
+  }
+})
+</script>
+
+<template>
+  <RecycleScroller
+    :items="employees"
+    :item-size="50"
+    key-field="id"
+    v-slot="{ item }"
+  >
+    <div class="employee-row">
+      {{ item.name }}
+    </div>
+  </RecycleScroller>
+</template>
+```
+
+Use pagination when users need page-based navigation. Use virtual scrolling when users need continuous scrolling through large datasets.
+
+## **Exercise B: Computed**
+
+Original code:
+
+```
+const activeCount = () => {
+  return employees.value.filter(
+    employee => employee.status === 'Active'
+  ).length
+}
+```
+
+Improved code:
+
+```
+import { computed } from 'vue'
+
+const activeCount = computed(() => {
+  return employees.value.filter(
+    employee => employee.status === 'Active'
+  ).length
+})
+```
+
+Template:
+
+```
+<p>Active Employees: {{ activeCount }}</p>
+```
+
+Why computed?
+
+- Caches the calculated value.
+- Recalculates when employees change.
+- Avoids repeating the same filtering operation during unrelated component updates.
+
+## **Exercise C: Debouncing**
+
+Requirement: Wait 500 milliseconds after typing stops before calling the API.
+
+Solution:
+
+```
+import { ref, watch, onUnmounted } from 'vue'
+
+const search = ref('')
+
+let timer = null
+
+watch(search, (newValue) => {
+  clearTimeout(timer)
+
+  timer = setTimeout(() => {
+    searchEmployees(newValue)
+  }, 500)
+})
+
+onUnmounted(() => {
+  clearTimeout(timer)
+})
+```
+
+How it works:
+
+1. User types something.
+2. Watcher executes.
+3. Existing timer gets cleared.
+4. A new 500 ms timer starts.
+5. If the user types again, the timer resets.
+6. If the user stops typing, the API function executes.
+
+Production improvement: Combine debouncing with AbortController to cancel outdated requests.
+
+## **Exercise D: Security**
+
+Problematic code:
+
+```
+<div v-html="employee.description"></div>
+```
+
+Risk: Cross-Site Scripting (XSS).
+
+An attacker might insert malicious HTML or JavaScript into the employee description.
+
+Safer solution for ordinary text:
+
+```
+<div>{{ employee.description }}</div>
+```
+
+If HTML formatting is required, sanitize it.
+
+Install:
+
+```
+npm install dompurify
+```
+
+Implementation:
+
+```
+import DOMPurify from 'dompurify'
+
+const safeDescription = computed(() => {
+  return DOMPurify.sanitize(
+    employee.value.description
+  )
+})
+```
+
+Template:
+
+```
+<div v-html="safeDescription"></div>
+```
+
+Key interview point:
+
+Vue interpolation escapes text by default. `v-html` inserts HTML directly, so untrusted content needs sanitization.
+
+## **Exercise E: Authentication and Authorization**
+
+Problem:
+
+A user opens an administrator page by manually entering its URL, even though the administrator menu is hidden.
+
+Root cause:
+
+The developer only hid the administrator menu in the frontend.
+
+Hiding a menu does not prevent direct route access or API access.
+
+Solution: Use frontend route guards and backend authorization.
+
+Frontend example:
+
+```
+router.beforeEach((to) => {
+  const user = authStore.user
+
+  if (
+    to.meta.requiresAdmin &&
+    user?.role !== 'admin'
+  ) {
+    return { name: 'Forbidden' }
+  }
+})
+```
+
+Route configuration:
+
+```
+{
+  path: '/admin',
+  name: 'Admin',
+  component: () => import('@/views/Admin.vue'),
+  meta: {
+    requiresAdmin: true
+  }
+}
+```
+
+Backend responsibility:
+
+```
+GET /api/admin/employees
+
+Backend checks:
+1. Is the user authenticated?
+2. Does the user have administrator permission?
+3. Is the requested resource accessible?
+
+If permission is missing:
+Return HTTP 403.
+```
+
+Important:
+
+Frontend route guards improve user experience. Backend authorization provides actual security.
+
+## **Exercise F: Production debugging**
+
+Problem: Application works locally, but API requests fail after deployment.
+
+Investigate these five areas:
+
+| Check                 | What to investigate                                       |
+| --------------------- | --------------------------------------------------------- |
+| API URL               | Is the production API base URL correct?                   |
+| Environment variables | Are production variables configured correctly?            |
+| CORS                  | Does the backend allow the deployed frontend origin?      |
+| HTTPS                 | Are there mixed-content or certificate errors?            |
+| Authentication        | Are cookies, tokens and credentials configured correctly? |
+
+Additional checks:
+
+- Open DevTools Console.
+- Inspect Network requests.
+- Check HTTP status codes.
+- Verify backend availability.
+- Check deployment configuration and API paths.
+
+Example:
+
+Development:
+
+```
+VITE_API_BASE_URL=http://localhost:3000/api
+```
+
+Production:
+
+```
+VITE_API_BASE_URL=https://api.example.com/api
+```
+
+The production build must use the correct production environment value.
+
+## **Exercise G: Memory leak**
+
+Problem: A component starts an interval, but the interval continues after navigation.
+
+Solution:
+
+```
+import {
+  onMounted,
+  onUnmounted
+} from 'vue'
+
+let timer = null
+
+onMounted(() => {
+  timer = setInterval(() => {
+    console.log('Refreshing employee data')
+  }, 5000)
+})
+
+onUnmounted(() => {
+  clearInterval(timer)
+})
+```
+
+Why?
+
+- `setInterval()` repeatedly executes a function.
+- Navigating away does not automatically clear an interval.
+- `onUnmounted()` runs when the component is removed.
+- `clearInterval()` stops the timer.
+
+Also clean up:
+
+- Event listeners.
+- WebSocket connections.
+- Subscriptions.
+- Observers.
+- Pending requests when appropriate.
+
+## **Exercise H: Duplicate submission**
+
+Problem: User clicks Save multiple times before the API responds.
+
+Solution:
+
+```
+<script setup>
+import { ref } from 'vue'
+import { createEmployee } from '@/services/employeeService'
+
+const saving = ref(false)
+
+const employee = ref({
+  name: '',
+  department: ''
+})
+
+async function saveEmployee() {
+  if (saving.value) return
+
+  saving.value = true
+
+  try {
+    await createEmployee(employee.value)
+
+    console.log('Employee saved successfully')
+  } catch (error) {
+    console.error('Failed to save employee', error)
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <button
+    :disabled="saving"
+    @click="saveEmployee"
+  >
+    {{ saving ? 'Saving...' : 'Save Employee' }}
+  </button>
+</template>
+```
+
+Why?
+
+- `saving` prevents another submission.
+- The button becomes disabled.
+- `finally` resets the flag after success or failure.
+
+For production systems, backend duplicate protection is also important. Consider idempotency keys for operations where duplicate processing would cause problems.
+
+## **Assessment Answers**
+
+| Question | Correct answer                       | Explanation                                                 |
+| -------- | ------------------------------------ | ----------------------------------------------------------- |
+| 1        | B. Debouncing                        | Waits until typing pauses before executing the search.      |
+| 2        | C. v-html                            | Inserts HTML and needs sanitization for untrusted content.  |
+| 3        | C. Backend authorization             | Protected operations must be authorized by the backend.     |
+| 4        | A. Render visible items and a buffer | Virtual scrolling reduces DOM elements.                     |
+| 5        | B. Clear the interval                | Prevents unnecessary background execution after unmounting. |
+
+## **Interview answers**
+
+### **How do you investigate a slow Vue application?**
+
+I start with Chrome DevTools Performance and Vue DevTools. I check expensive JavaScript operations, unnecessary component updates, large DOM rendering and slow API requests. Based on the bottleneck, I apply computed properties, pagination, virtual scrolling, lazy loading or debouncing.
+
+### **What is the difference between debouncing and throttling?**
+
+- Debouncing executes after an activity stops for a specified interval.
+- Throttling limits execution to a fixed frequency during continuous activity.
+
+Example:
+
+- Search input: Debouncing.
+- Scroll event handling: Throttling.
+
+### **How do you prevent XSS in Vue?**
+
+I use Vue interpolation for ordinary text and avoid rendering untrusted content with `v-html`. If rich HTML is required, I sanitize it using DOMPurify. I also validate user input and apply suitable security policies.
+
+### **Why are frontend route guards insufficient for authorization?**
+
+Frontend code runs in the user's browser and can be bypassed. A user can manually call an API or modify client-side state. The backend must validate permissions for every protected operation.
+
+### **How do you identify and fix memory leaks?**
+
+I inspect memory usage and repeated component activity using Chrome DevTools. I check intervals, event listeners, subscriptions, observers and WebSocket connections. I clean them up using Vue lifecycle hooks such as `onUnmounted()`.
+
+### **How do you prevent duplicate API submissions?**
+
+I maintain a loading flag, disable the submit button and prevent additional calls while a request is running. For important operations, I also use backend duplicate-request protection.
+
+### **What steps do you follow when an application fails in production?**
+
+1. Reproduce the issue.
+2. Check Console and Network tabs.
+3. Identify the failing component or API.
+4. Inspect request and response details.
+5. Check production configuration.
+6. Fix the root cause.
+7. Test the fix.
+8. Raise a pull request and monitor the deployment.
+
+# **Employee Management System Practical Project**
+
+Today you will build a realistic Employee Management System using Vue 3 and TypeScript.
+
+The goal is to apply the concepts from previous days in one project. You will write code, connect components, handle API states, debug issues and follow a workplace development workflow.
+
+## **Project requirements**
+
+**Employee Management System**
+
+Project
+
+**Features to build**
+
+- Employee list with search and filters.
+- Add and edit employee forms.
+- Employee details page.
+- Delete employee with confirmation.
+- Department filtering.
+- Server-side pagination.
+- Form validation.
+- API loading, error and empty states.
+- Authentication and role-based access.
+- Unit and component tests.
+
+## **Project architecture**
+
+Use this structure:
+
+```
+src/
+├── assets/
+├── components/
+│   ├── EmployeeTable.vue
+│   ├── EmployeeForm.vue
+│   ├── EmployeeCard.vue
+│   ├── SearchInput.vue
+│   └── ConfirmDialog.vue
+│
+├── views/
+│   ├── EmployeesView.vue
+│   ├── EmployeeDetailsView.vue
+│   ├── EmployeeCreateView.vue
+│   └── EmployeeEditView.vue
+│
+├── composables/
+│   ├── useEmployees.ts
+│   └── useEmployeeSearch.ts
+│
+├── services/
+│   ├── api.ts
+│   └── employeeService.ts
+│
+├── stores/
+│   └── employeeStore.ts
+│
+├── types/
+│   └── employee.ts
+│
+├── router/
+│   └── index.ts
+│
+├── App.vue
+└── main.ts
+```
+
+### **Understand the request flow**
+
+**EmployeesView\.vue**
+
+Displays employee information
+
+**employeeStore.ts**
+
+Manages shared employee state
+
+**employeeService.ts**
+
+Contains API functions
+
+**api.ts**
+
+Axios configuration and interceptors
+
+**Backend API**
+
+Database and business logic
+
+The component handles presentation. The store manages shared state. The service handles API communication. The backend owns data validation and authorization.
+
+## **Set up the project**
+
+You already have a Vue 3 Vite project in your `vue/employee-management` folder.
+
+Install the required dependencies:
+
+```
+npm install pinia vue-router axios
+npm install -D typescript vue-tsc vitest @vue/test-utils jsdom
+```
+
+If your existing project already has some of these packages, npm will reconcile the dependencies.
+
+For this project, use TypeScript files (`.ts`) and Vue single-file components (`.vue`).
+
+## **Define the Employee type**
+
+Create `src/types/employee.ts`.
+
+```
+export interface Employee {
+  id: number
+  name: string
+  email: string
+  department: string
+  salary: number
+  status: 'Active' | 'Inactive'
+}
+
+export type CreateEmployee = Omit<Employee, 'id'>
+
+export type UpdateEmployee = Partial<CreateEmployee>
+```
+
+Understand the types:
+
+- `Employee`: Complete employee record.
+- `CreateEmployee`: Employee data without an ID.
+- `UpdateEmployee`: Allows partial updates.
+
+Example:
+
+```
+const newEmployee: CreateEmployee = {
+  name: 'Rahul',
+  email: 'rahul@example.com',
+  department: 'Engineering',
+  salary: 50000,
+  status: 'Active'
+}
+```
+
+## **Configure Axios**
+
+Create `src/services/api.ts`.
+
+```
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL,
+  timeout: 10000,
+  headers: {
+    'Content-Type': 'application/json'
+  }
+})
+
+export default api
+```
+
+Create `.env.development`:
+
+```
+VITE_API_BASE_URL=http://localhost:3000/api
+```
+
+This is an example backend address. Your frontend project does not automatically create a backend at this address.
+
+## **Create employee API functions**
+
+Create `src/services/employeeService.ts`.
+
+```
+import api from './api'
+import type {
+  Employee,
+  CreateEmployee,
+  UpdateEmployee
+} from '@/types/employee'
+
+export interface PaginatedResponse<T> {
+  items: T[]
+  total: number
+  page: number
+  limit: number
+}
+
+export function getEmployees(
+  page: number,
+  limit: number
+) {
+  return api.get<PaginatedResponse<Employee>>(
+    '/employees',
+    {
+      params: { page, limit }
+    }
+  )
+}
+
+export function getEmployeeById(id: number) {
+  return api.get<Employee>(`/employees/${id}`)
+}
+
+export function createEmployee(data: CreateEmployee) {
+  return api.post<Employee>('/employees', data)
+}
+
+export function updateEmployee(
+  id: number,
+  data: UpdateEmployee
+) {
+  return api.patch<Employee>(`/employees/${id}`, data)
+}
+
+export function deleteEmployee(id: number) {
+  return api.delete(`/employees/${id}`)
+}
+```
+
+Important: The TypeScript generic describes the expected response shape. It does not validate the backend JSON at runtime.
+
+## **Create the Pinia store**
+
+Create `src/stores/employeeStore.ts`.
+
+```
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+import type {
+  Employee,
+  CreateEmployee,
+  UpdateEmployee
+} from '@/types/employee'
+
+import {
+  getEmployees,
+  createEmployee,
+  updateEmployee,
+  deleteEmployee
+} from '@/services/employeeService'
+
+export const useEmployeeStore = defineStore(
+  'employees',
+  () => {
+    const employees = ref<Employee[]>([])
+    const loading = ref(false)
+    const error = ref<string | null>(null)
+
+    const total = ref(0)
+    const page = ref(1)
+    const limit = ref(10)
+
+    async function fetchEmployees() {
+      loading.value = true
+      error.value = null
+
+      try {
+        const response = await getEmployees(
+          page.value,
+          limit.value
+        )
+
+        employees.value = response.data.items
+        total.value = response.data.total
+      } catch {
+        error.value = 'Unable to load employees'
+      } finally {
+        loading.value = false
+      }
+    }
+
+    async function addEmployee(data: CreateEmployee) {
+      const response = await createEmployee(data)
+      await fetchEmployees()
+      return response.data
+    }
+
+    async function editEmployee(
+      id: number,
+      data: UpdateEmployee
+    ) {
+      const response = await updateEmployee(id, data)
+      await fetchEmployees()
+      return response.data
+    }
+
+    async function removeEmployee(id: number) {
+      await deleteEmployee(id)
+      await fetchEmployees()
+    }
+
+    return {
+      employees,
+      loading,
+      error,
+      total,
+      page,
+      limit,
+      fetchEmployees,
+      addEmployee,
+      editEmployee,
+      removeEmployee
+    }
+  }
+)
+```
+
+Why use Pinia?
+
+- Employee data is shared across multiple views.
+- Multiple components access the same store.
+- API actions stay in one place.
+- The UI stays separate from data operations.
+
+For this initial implementation, `fetchEmployees()` handles the list state. A production implementation should also protect against overlapping requests and preserve existing data during refresh failures.
+
+## **Create the employee list page**
+
+Create `src/views/EmployeesView.vue`.
+
+```
+<script setup lang="ts">
+import { onMounted } from 'vue'
+import { storeToRefs } from 'pinia'
+
+import { useEmployeeStore } from '@/stores/employeeStore'
+
+const store = useEmployeeStore()
+
+const {
+  employees,
+  loading,
+  error,
+  total,
+  page,
+  limit
+} = storeToRefs(store)
+
+onMounted(() => {
+  store.fetchEmployees()
+})
+
+function nextPage() {
+  if (page.value * limit.value < total.value) {
+    page.value++
+    store.fetchEmployees()
+  }
+}
+
+function previousPage() {
+  if (page.value > 1) {
+    page.value--
+    store.fetchEmployees()
+  }
+}
+</script>
+
+<template>
+  <section>
+    <h1>Employees</h1>
+
+    <p v-if="loading">Loading employees...</p>
+
+    <p v-else-if="error">
+      {{ error }}
+    </p>
+
+    <p v-else-if="employees.length === 0">
+      No employees found.
+    </p>
+
+    <table v-else>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Email</th>
+          <th>Department</th>
+          <th>Salary</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <tr
+          v-for="employee in employees"
+          :key="employee.id"
+        >
+          <td>{{ employee.name }}</td>
+          <td>{{ employee.email }}</td>
+          <td>{{ employee.department }}</td>
+          <td>{{ employee.salary }}</td>
+          <td>{{ employee.status }}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <button
+      :disabled="page === 1 || loading"
+      @click="previousPage"
+    >
+      Previous
+    </button>
+
+    <span>Page {{ page }}</span>
+
+    <button
+      :disabled="page * limit >= total || loading"
+      @click="nextPage"
+    >
+      Next
+    </button>
+  </section>
+</template>
+```
+
+Notice the use of `storeToRefs()`.
+
+It preserves reactivity when extracting state from a Pinia store. Store actions are accessed directly through `store`.
+
+## **Register Pinia**
+
+Update `src/main.ts`:
+
+```
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+
+import App from './App.vue'
+
+const app = createApp(App)
+
+app.use(createPinia())
+
+app.mount('#app')
+```
+
+## **What you have built so far**
+
+- Employee TypeScript models.
+- Axios configuration.
+- API service functions.
+- Pinia store.
+- Employee list page.
+- Loading, error and empty states.
+- Server-side pagination.
+
+This is the first project milestone. The next milestone will add routing, forms, validation, search, edit/delete flows and tests.
+
+## **Complete the project**
+
+Now add routing, forms, search, validation and testing.
+
+### **Configure Vue Router**
+
+Create `src/router/index.ts`.
+
+```
+import { createRouter, createWebHistory } from 'vue-router'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/',
+      redirect: '/employees'
+    },
+    {
+      path: '/employees',
+      name: 'employees',
+      component: () => import('@/views/EmployeesView.vue')
+    },
+    {
+      path: '/employees/create',
+      name: 'employee-create',
+      component: () => import('@/views/EmployeeCreateView.vue')
+    },
+    {
+      path: '/employees/:id',
+      name: 'employee-details',
+      component: () => import('@/views/EmployeeDetailsView.vue')
+    },
+    {
+      path: '/employees/:id/edit',
+      name: 'employee-edit',
+      component: () => import('@/views/EmployeeEditView.vue')
+    }
+  ]
+})
+
+export default router
+```
+
+Register it in `main.ts`:
+
+```
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import router from './router'
+
+import App from './App.vue'
+
+const app = createApp(App)
+
+app.use(createPinia())
+app.use(router)
+
+app.mount('#app')
+```
+
+Update `App.vue`:
+
+```
+<template>
+  <header>
+    <nav>
+      <RouterLink to="/employees">
+        Employees
+      </RouterLink>
+
+      <RouterLink to="/employees/create">
+        Add Employee
+      </RouterLink>
+    </nav>
+  </header>
+
+  <main>
+    <RouterView />
+  </main>
+</template>
+```
+
+### **Build the employee form**
+
+Create `src/components/EmployeeForm.vue`.
+
+```
+<script setup lang="ts">
+import { reactive, ref } from 'vue'
+import type { CreateEmployee } from '@/types/employee'
+
+const props = defineProps<{
+  initialData?: CreateEmployee
+  submitLabel: string
+}>()
+
+const emit = defineEmits<{
+  submit: [data: CreateEmployee]
+}>()
+
+const form = reactive<CreateEmployee>({
+  name: props.initialData?.name ?? '',
+  email: props.initialData?.email ?? '',
+  department: props.initialData?.department ?? '',
+  salary: props.initialData?.salary ?? 0,
+  status: props.initialData?.status ?? 'Active'
+})
+
+const error = ref('')
+
+function submitForm() {
+  if (!form.name.trim()) {
+    error.value = 'Name is required'
+    return
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+    error.value = 'Enter a valid email address'
+    return
+  }
+
+  if (form.salary <= 0) {
+    error.value = 'Salary must be greater than zero'
+    return
+  }
+
+  error.value = ''
+
+  emit('submit', { ...form })
+}
+</script>
+
+<template>
+  <form @submit.prevent="submitForm">
+    <label>
+      Name
+      <input v-model="form.name" />
+    </label>
+
+    <label>
+      Email
+      <input v-model="form.email" type="email" />
+    </label>
+
+    <label>
+      Department
+      <select v-model="form.department">
+        <option value="">Select department</option>
+        <option value="Engineering">Engineering</option>
+        <option value="HR">HR</option>
+        <option value="Finance">Finance</option>
+      </select>
+    </label>
+
+    <label>
+      Salary
+      <input
+        v-model.number="form.salary"
+        type="number"
+      />
+    </label>
+
+    <label>
+      Status
+      <select v-model="form.status">
+        <option value="Active">Active</option>
+        <option value="Inactive">Inactive</option>
+      </select>
+    </label>
+
+    <p v-if="error" role="alert">
+      {{ error }}
+    </p>
+
+    <button type="submit">
+      {{ submitLabel }}
+    </button>
+  </form>
+</template>
+```
+
+Important concepts:
+
+- `reactive()` manages the form object.
+- `v-model` synchronizes form fields.
+- `.number` converts numeric input to a number.
+- `defineEmits()` sends the form data to the parent.
+- The parent handles the API request.
+
+This is basic client-side validation. In production, use a schema validation library such as Zod for more complex rules, and validate the same fields on the backend.
+
+### **Create the Add Employee page**
+
+Create `src/views/EmployeeCreateView.vue`.
+
+```
+<script setup lang="ts">
+import { useRouter } from 'vue-router'
+
+import EmployeeForm from '@/components/EmployeeForm.vue'
+import { useEmployeeStore } from '@/stores/employeeStore'
+
+import type { CreateEmployee } from '@/types/employee'
+
+const router = useRouter()
+const store = useEmployeeStore()
+
+async function handleSubmit(data: CreateEmployee) {
+  try {
+    await store.addEmployee(data)
+
+    router.push('/employees')
+  } catch (error) {
+    console.error('Unable to create employee', error)
+  }
+}
+</script>
+
+<template>
+  <section>
+    <h1>Add Employee</h1>
+
+    <EmployeeForm
+      submit-label="Create Employee"
+      @submit="handleSubmit"
+    />
+  </section>
+</template>
+```
+
+Notice the communication:
+
+`EmployeeForm` → emits submit event → `EmployeeCreateView` → calls Pinia action → service → API.
+
+### **Add search functionality**
+
+Update `EmployeesView.vue`.
+
+Add these imports and state:
+
+```
+import { computed, ref } from 'vue'
+
+const search = ref('')
+
+const filteredEmployees = computed(() => {
+  const query = search.value.trim().toLowerCase()
+
+  if (!query) {
+    return employees.value
+  }
+
+  return employees.value.filter(employee =>
+    employee.name.toLowerCase().includes(query) ||
+    employee.email.toLowerCase().includes(query)
+  )
+})
+```
+
+Add the search field:
+
+```
+<input
+  v-model="search"
+  placeholder="Search employees"
+/>
+```
+
+Change the table loop:
+
+```
+<tr
+  v-for="employee in filteredEmployees"
+  :key="employee.id"
+>
+```
+
+This is client-side search over the current page only. For searching across the entire database, send the search term to the backend and combine it with server-side pagination.
+
+### **Add employee deletion**
+
+Add this function to `EmployeesView.vue`:
+
+```
+async function handleDelete(id: number) {
+  const confirmed = window.confirm(
+    'Are you sure you want to delete this employee?'
+  )
+
+  if (!confirmed) return
+
+  try {
+    await store.removeEmployee(id)
+  } catch (error) {
+    console.error('Unable to delete employee', error)
+  }
+}
+```
+
+Add an action column to the table:
+
+```
+<th>Actions</th>
+```
+
+Inside each employee row:
+
+```
+<td>
+  <button @click="handleDelete(employee.id)">
+    Delete
+  </button>
+</td>
+```
+
+For a production application, replace `window.confirm()` with a reusable confirmation dialog and show a visible error message if deletion fails.
+
+### **Add component testing**
+
+Create `src/components/EmployeeForm.spec.ts`.
+
+```
+import { describe, it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+
+import EmployeeForm from './EmployeeForm.vue'
+
+describe('EmployeeForm', () => {
+  it('renders the form button', () => {
+    const wrapper = mount(EmployeeForm, {
+      props: {
+        submitLabel: 'Create Employee'
+      }
+    })
+
+    expect(wrapper.text()).toContain('Create Employee')
+  })
+
+  it('shows validation error when name is empty', async () => {
+    const wrapper = mount(EmployeeForm, {
+      props: {
+        submitLabel: 'Create Employee'
+      }
+    })
+
+    await wrapper.find('form').trigger('submit')
+
+    expect(wrapper.text()).toContain('Name is required')
+  })
+
+  it('emits employee data when form is valid', async () => {
+    const wrapper = mount(EmployeeForm, {
+      props: {
+        submitLabel: 'Create Employee'
+      }
+    })
+
+    await wrapper.find('input').setValue('Rahul')
+
+    const inputs = wrapper.findAll('input')
+
+    await inputs[1].setValue('rahul@example.com')
+
+    await wrapper.find('select').setValue('Engineering')
+
+    await inputs[2].setValue('50000')
+
+    await wrapper.find('form').trigger('submit')
+
+    expect(wrapper.emitted('submit')).toBeTruthy()
+  })
+})
+```
+
+The third test needs one more check in a production test suite: verify the complete emitted payload, including salary and status, rather than checking only that an event was emitted.
+
+## **Project debugging checklist**
+
+Use this when your project does not behave as expected.
+
+| Problem                         | What to check                                    |
+| ------------------------------- | ------------------------------------------------ |
+| Employee list is empty          | API response structure and `response.data.items` |
+| Page does not load              | Router configuration and component import        |
+| Form does not submit            | Validation errors and emitted event              |
+| State is not updating           | `storeToRefs()` and correct ref access           |
+| API returns 404                 | Base URL and endpoint path                       |
+| Duplicate employees appear      | Backend response and repeated submissions        |
+| Pagination shows incorrect data | Page, limit and total values                     |
+| Tests fail                      | Test environment, selectors and expected payload |
+
+## **Workplace tasks**
+
+These simulate tickets you might receive on a frontend team.
+
+**Ticket EMS-301: Employee search**
+
+Medium priority
+
+- Add search by employee name and email.
+- Prevent unnecessary API requests.
+- Ensure older search results do not overwrite newer ones.
+
+**Ticket EMS-302: Employee form validation**
+
+Medium priority
+
+- Name is required.
+- Email must be valid.
+- Salary must be positive.
+- Display useful error messages.
+
+**Ticket EMS-303: Delete employee**
+
+High priority
+
+- Ask for confirmation.
+- Call the delete API.
+- Refresh the employee list.
+- Handle API failures.
+
+## **Exercises**
+
+Try these yourself. Use the code from today's lesson as your starting point.
+
+**Exercise A: TypeScript**
+
+Create an `Employee` interface with:
+
+- `id` as number.
+- `name` as string.
+- `email` as string.
+- `department` as string.
+- `salary` as number.
+- `status` as either `'Active'` or `'Inactive'`.
+
+Then create a `CreateEmployee` type without the ID.
+
+**Exercise B: API service**
+
+Write a function called `getEmployeeById()` that accepts a numeric ID and fetches one employee using Axios.
+
+**Exercise C: Pinia**
+
+Create a Pinia action called `fetchEmployees()` that:
+
+- Sets loading to true.
+- Calls the employee API.
+- Stores the response.
+- Handles errors.
+- Resets loading in `finally`.
+
+**Exercise D: Vue components**
+
+Create a child component that accepts an employee name through a prop and emits a `delete` event when the user clicks Delete.
+
+**Exercise E: Computed**
+
+Write a computed property that returns only active employees.
+
+**Exercise F: Debugging**
+
+Your employee list displays `[object Object]` instead of employee names.
+
+Explain the likely cause and fix.
+
+**Exercise G: API integration**
+
+The Add Employee API returns HTTP 201, but the new employee does not appear in the list.
+
+Explain how you would investigate and fix it.
+
+**Exercise H: Code review**
+
+A developer puts Axios calls, form validation, search logic and the entire employee table inside one 700-line Vue component.
+
+Explain how you would refactor it.
+
+## **Assessment**
+
+**1. Which layer should contain reusable employee API functions?**
+
+View
+
+Service
+
+Router
+
+Template
+
+**2. Which Pinia helper preserves reactivity when extracting state?**
+
+storeToRefs()
+
+toRaw()
+
+JSON.stringify()
+
+unref()
+
+**3. Which type removes the id property from Employee?**
+
+Partial\<Employee>
+
+Readonly\<Employee>
+
+Omit\<Employee, 'id'>
+
+Pick\<Employee, 'id'>
+
+**4. Where should authorization for deleting an employee be enforced?**
+
+Only in the delete button
+
+Only in Vue Router
+
+In the backend API
+
+Only in Pinia
+
+**5. What should the employee form do to communicate submitted data to its parent?**
+
+Modify the parent's state directly
+
+Emit a submit event with the data
+
+Call the router directly
+
+Write data into localStorage
+
+# **All Exercise Answers**
+
+## **Exercise A: TypeScript Employee interface**
+
+File: `src/types/employee.ts`
+
+```
+export interface Employee {
+  id: number
+  name: string
+  email: string
+  department: string
+  salary: number
+  status: 'Active' | 'Inactive'
+}
+
+export type CreateEmployee = Omit<Employee, 'id'>
+```
+
+Explanation:
+
+- `interface Employee` defines the complete employee structure.
+- `status` is a string literal union. It accepts only `Active` or `Inactive`.
+- `Omit<Employee, 'id'>` creates a type without the ID.
+
+Example:
+
+```
+const employee: CreateEmployee = {
+  name: 'Rahul',
+  email: 'rahul@example.com',
+  department: 'Engineering',
+  salary: 50000,
+  status: 'Active'
+}
+```
+
+## **Exercise B: API service**
+
+File: `src/services/employeeService.ts`
+
+```
+import api from './api'
+import type { Employee } from '@/types/employee'
+
+export function getEmployeeById(
+  id: number
+) {
+  return api.get<Employee>(`/employees/${id}`)
+}
+```
+
+Usage:
+
+```
+async function loadEmployee(id: number) {
+  try {
+    const response = await getEmployeeById(id)
+
+    console.log(response.data)
+  } catch (error) {
+    console.error('Unable to fetch employee', error)
+  }
+}
+```
+
+Explanation:
+
+- The function accepts a numeric ID.
+- Axios sends a GET request.
+- The generic `Employee` describes the expected response type.
+- `response.data` contains the employee response.
+
+## **Exercise C: Pinia fetchEmployees action**
+
+File: `src/stores/employeeStore.ts`
+
+```
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+import type { Employee } from '@/types/employee'
+import { getEmployees } from '@/services/employeeService'
+
+export const useEmployeeStore = defineStore(
+  'employees',
+  () => {
+    const employees = ref<Employee[]>([])
+    const loading = ref(false)
+    const error = ref<string | null>(null)
+
+    async function fetchEmployees() {
+      loading.value = true
+      error.value = null
+
+      try {
+        const response = await getEmployees(1, 10)
+
+        employees.value = response.data.items
+      } catch (err) {
+        error.value = 'Unable to fetch employees'
+        console.error(err)
+      } finally {
+        loading.value = false
+      }
+    }
+
+    return {
+      employees,
+      loading,
+      error,
+      fetchEmployees
+    }
+  }
+)
+```
+
+Explanation:
+
+1. `employees` stores the employee records.
+2. `loading` tracks the API request.
+3. `error` stores the error message.
+4. `try` executes the API request.
+5. `catch` handles failures.
+6. `finally` resets loading regardless of the outcome.
+
+## **Exercise D: Child component with props and emits**
+
+Create `src/components/EmployeeCard.vue`.
+
+```
+<script setup lang="ts">
+defineProps<{
+  name: string
+}>()
+
+const emit = defineEmits<{
+  delete: []
+}>()
+
+function handleDelete() {
+  emit('delete')
+}
+</script>
+
+<template>
+  <div>
+    <h3>{{ name }}</h3>
+
+    <button @click="handleDelete">
+      Delete
+    </button>
+  </div>
+</template>
+```
+
+Parent component:
+
+```
+<script setup lang="ts">
+import EmployeeCard from '@/components/EmployeeCard.vue'
+
+function deleteEmployee() {
+  console.log('Delete employee requested')
+}
+</script>
+
+<template>
+  <EmployeeCard
+    name="Rahul"
+    @delete="deleteEmployee"
+  />
+</template>
+```
+
+Communication flow:
+
+- Parent sends `name` through props.
+- Child displays the name.
+- Child emits `delete`.
+- Parent receives the event and handles deletion.
+
+Important interview point: Props provide parent-to-child communication. Emits provide child-to-parent communication.
+
+## **Exercise E: Computed active employees**
+
+```
+import { computed, ref } from 'vue'
+import type { Employee } from '@/types/employee'
+
+const employees = ref<Employee[]>([])
+
+const activeEmployees = computed(() => {
+  return employees.value.filter(
+    employee => employee.status === 'Active'
+  )
+})
+```
+
+Template:
+
+```
+<div
+  v-for="employee in activeEmployees"
+  :key="employee.id"
+>
+  {{ employee.name }}
+</div>
+```
+
+Explanation:
+
+- `filter()` creates a new array.
+- Only employees with `Active` status are included.
+- `computed()` caches the result until its reactive dependencies change.
+
+## **Exercise F: Employee list displays&#x20;**`[object Object]`
+
+Problem:
+
+```
+<p>{{ employee }}</p>
+```
+
+The employee variable contains an object.
+
+JavaScript converts an ordinary object to the string `[object Object]` when displayed as text.
+
+Correct solution:
+
+```
+<p>{{ employee.name }}</p>
+```
+
+To display multiple properties:
+
+```
+<p>Name: {{ employee.name }}</p>
+<p>Email: {{ employee.email }}</p>
+<p>Department: {{ employee.department }}</p>
+```
+
+For debugging:
+
+```
+console.log(employee)
+console.log(employee.name)
+```
+
+If the entire object is required for debugging:
+
+```
+console.log(JSON.stringify(employee, null, 2))
+```
+
+## **Exercise G: API returns HTTP 201, but employee does not appear**
+
+HTTP 201 means the resource was successfully created.
+
+However, the frontend list might not update automatically.
+
+Investigate these areas:
+
+**Check the Network tab**
+
+- Verify the POST request.
+- Inspect the request payload.
+- Inspect the response body.
+- Confirm the created employee ID.
+
+**Check the Pinia action**
+
+Make sure the list refreshes after creation.
+
+```
+async function addEmployee(data: CreateEmployee) {
+  const response = await createEmployee(data)
+
+  await fetchEmployees()
+
+  return response.data
+}
+```
+
+**Check the backend**
+
+Confirm the employee was saved successfully and is included in the list API response.
+
+**Check pagination and filters**
+
+The new employee might belong to another page or department filter.
+
+Alternative: Update the store directly.
+
+```
+async function addEmployee(data: CreateEmployee) {
+  const response = await createEmployee(data)
+
+  employees.value.unshift(response.data)
+
+  return response.data
+}
+```
+
+Use the direct update only when the returned record matches the current list's filters and pagination rules. Otherwise, refetch the appropriate page.
+
+## **Exercise H: Refactor a 700-line component**
+
+Problem: One component contains:
+
+- Axios calls.
+- Form validation.
+- Search logic.
+- Employee table.
+- Pagination.
+- Delete functionality.
+
+This violates the Single Responsibility Principle and makes the component difficult to maintain and test.
+
+Recommended structure:
+
+```
+src/
+├── components/
+│   ├── EmployeeTable.vue
+│   ├── EmployeeForm.vue
+│   ├── SearchInput.vue
+│   └── ConfirmDialog.vue
+│
+├── views/
+│   └── EmployeesView.vue
+│
+├── composables/
+│   ├── useEmployeeSearch.ts
+│   └── usePagination.ts
+│
+├── services/
+│   ├── api.ts
+│   └── employeeService.ts
+│
+├── stores/
+│   └── employeeStore.ts
+│
+└── types/
+    └── employee.ts
+```
+
+Responsibilities:
+
+| File                 | Responsibility                     |
+| -------------------- | ---------------------------------- |
+| EmployeesView\.vue   | Combines page components           |
+| EmployeeTable.vue    | Displays employee records          |
+| EmployeeForm.vue     | Handles form inputs and emits data |
+| useEmployeeSearch.ts | Search logic                       |
+| usePagination.ts     | Pagination logic                   |
+| employeeService.ts   | API requests                       |
+| employeeStore.ts     | Shared employee state              |
+| employee.ts          | TypeScript models                  |
+
+A good component should have a clear responsibility. Avoid moving every small function into a separate file without a reason.
+
+## **Assessment Answers**
+
+| Question | Correct answer         | Explanation                                       |
+| -------- | ---------------------- | ------------------------------------------------- |
+| 1        | B. Service             | Contains reusable API functions.                  |
+| 2        | A. storeToRefs()       | Preserves reactivity when extracting store state. |
+| 3        | C. Omit                | Removes the ID property from Employee.            |
+| 4        | C. Backend API         | Enforces authorization for protected operations.  |
+| 5        | B. Emit a submit event | Sends child form data to the parent.              |
+
+## **Important project interview questions**
+
+**How did you structure your Employee Management System?**
+
+I separated the application into components, views, composables, services, stores and types. Components handle the UI, services handle API requests, Pinia manages shared state, and TypeScript defines data structures.
+
+**Why did you use Pinia?**
+
+Pinia provides centralized reactive state management. It allows multiple components and views to access employee data without passing props through many component levels.
+
+**Why separate API services from components?**
+
+It separates business communication from presentation. It also makes API functions reusable and easier to test.
+
+**How do you handle API errors?**
+
+I use try/catch/finally. I maintain loading and error states, display meaningful messages and ensure loading resets after the request finishes.
+
+**How do you handle large employee lists?**
+
+I use server-side pagination and filtering. For continuous scrolling, I consider virtual scrolling.
+
+**How do you prevent unauthorized employee deletion?**
+
+I use frontend permission checks for the UI and enforce authorization on the backend for the actual delete operation.
+
+**How do you test an employee form?**
+
+I test rendering, validation, user input and emitted events using Vitest and Vue Test Utils.
+
+# **Complete Frontend Developer Interview Simulation**
+
+## **Round 1: JavaScript fundamentals and coding**
+
+### **Concept questions**
+
+Explain these without memorizing definitions.
+
+**What is the difference between&#x20;**`var`**,&#x20;**`let`**&#x20;and&#x20;**`const`**?**
+
+Expected points:
+
+- Scope.
+- Hoisting.
+- Redeclaration.
+- Reassignment.
+- Temporal Dead Zone.
+
+**What is the difference between&#x20;**`==`**&#x20;and&#x20;**`===`**?**
+
+Example:
+
+```
+console.log(5 == '5')
+console.log(5 === '5')
+```
+
+**What is a closure?**
+
+Example:
+
+```
+function counter() {
+  let count = 0
+
+  return function () {
+    count++
+    return count
+  }
+}
+
+const increment = counter()
+
+console.log(increment())
+console.log(increment())
+```
+
+Explain why the second call remembers the previous value.
+
+**What is the difference between map(), filter() and reduce()?**
+
+Use an employee array to explain:
+
+- `map()`: Transform employee records.
+- `filter()`: Select active employees.
+- `reduce()`: Calculate total salary.
+
+**What is the event loop?**
+
+Explain:
+
+- Call stack.
+- Web APIs.
+- Task queue.
+- Microtask queue.
+- Event loop.
+
+### **Coding problem: Two Sum**
+
+LeetCode 1
+
+Given an array and a target, return the indices of the two numbers whose sum equals the target.
+
+```
+const nums = [2, 7, 11, 15]
+const target = 9
+```
+
+Expected output:
+
+```
+[0, 1]
+```
+
+Write the solution using a Hash Map.
+
+Expected complexity:
+
+- Time: O(n) average.
+- Space: O(n).
+
+### **Coding problem: Remove duplicates**
+
+```
+const numbers = [1, 2, 2, 3, 4, 4, 5]
+```
+
+Expected output:
+
+```
+[1, 2, 3, 4, 5]
+```
+
+Use `Set`.
+
+### **Coding problem: Find the second-largest distinct salary**
+
+```
+const salaries = [30000, 50000, 40000, 50000, 20000]
+```
+
+Expected output:
+
+```
+40000
+```
+
+Your solution should:
+
+- Handle duplicate values.
+- Work with negative numbers.
+- Return `null` if fewer than two distinct values exist.
+- Use O(n) time and O(1) extra space.
+
+## **Round 2: Vue.js**
+
+### **Core Vue questions**
+
+**What is Vue.js?**
+
+Explain its component-based architecture, reactive data system and declarative rendering.
+
+**What is the difference between Vue 2 and Vue 3?**
+
+Cover:
+
+| Vue 2                     | Vue 3                           |
+| ------------------------- | ------------------------------- |
+| `new Vue()`               | `createApp()`                   |
+| Options API commonly used | Options API and Composition API |
+| Object.defineProperty     | Proxy-based reactivity          |
+| Filters supported         | Filters removed                 |
+| Vuex commonly used        | Pinia commonly used             |
+| Vue Router 3              | Vue Router 4                    |
+
+**What is the difference between ref() and reactive()?**
+
+Example:
+
+```
+const name = ref('Rahul')
+
+const employee = reactive({
+  name: 'Rahul',
+  salary: 50000
+})
+```
+
+Explain:
+
+- How to access values in JavaScript.
+- How templates unwrap refs.
+- What happens when you destructure reactive objects.
+- When to use `toRefs()`.
+
+**What is the difference between computed() and watch()?**
+
+Example:
+
+```
+const totalSalary = computed(() => {
+  return employees.value.reduce(
+    (total, employee) => total + employee.salary,
+    0
+  )
+})
+```
+
+Explain why computed is suitable for derived data and watch is suitable for side effects.
+
+**Explain parent-to-child and child-to-parent communication.**
+
+Parent-to-child:
+
+```
+<EmployeeCard :employee="employee" />
+```
+
+Child:
+
+```
+defineProps<{
+  employee: Employee
+}>()
+```
+
+Child-to-parent:
+
+```
+const emit = defineEmits<{
+  delete: [id: number]
+}>()
+
+emit('delete', employee.id)
+```
+
+Explain why a child should not directly mutate a prop.
+
+**What are lifecycle hooks?**
+
+Explain:
+
+- `onMounted()`
+- `onUpdated()`
+- `onBeforeUnmount()`
+- `onUnmounted()`
+
+Give a practical example of cleaning up an event listener.
+
+**What is Pinia?**
+
+Explain:
+
+- State.
+- Getters.
+- Actions.
+- `storeToRefs()`.
+- `$patch()`.
+- `$reset()`.
+
+**What are composables?**
+
+Explain how you would create and reuse `useEmployeeSearch()`.
+
+**How does Vue Router work?**
+
+Explain:
+
+- Route parameters.
+- Dynamic routes.
+- Navigation guards.
+- Lazy-loaded routes.
+- Nested routes.
+
+## **Round 3: Vue practical coding**
+
+### **Coding task: Employee search**
+
+Given:
+
+```
+const employees = ref([
+  { id: 1, name: 'Rahul', department: 'Engineering' },
+  { id: 2, name: 'Priya', department: 'HR' },
+  { id: 3, name: 'Arun', department: 'Engineering' }
+])
+
+const search = ref('')
+```
+
+Write a computed property that searches employee names without case sensitivity.
+
+Expected behavior:
+
+- Search `rah` returns Rahul.
+- Search `PRI` returns Priya.
+- Empty search returns all employees.
+
+### **Coding task: Child-to-parent communication**
+
+Build a child component that:
+
+- Accepts an employee ID through props.
+- Displays a Delete button.
+- Emits the employee ID when clicked.
+
+The parent must receive the ID and call the delete function.
+
+### **Debugging task: Reactivity**
+
+Find the problem:
+
+```
+const employee = reactive({
+  name: 'Rahul',
+  salary: 50000
+})
+
+const { name, salary } = employee
+```
+
+Why do `name` and `salary` stop tracking updates to the original reactive object?
+
+Correct it using `toRefs()`.
+
+### **Debugging task: Infinite watcher**
+
+Find the problem:
+
+```
+watch(count, () => {
+  count.value++
+})
+```
+
+Explain why this causes repeated watcher execution and provide a safe alternative.
+
+## **Round 4: TypeScript**
+
+### **TypeScript questions**
+
+**What is the difference between interface and type?**
+
+Explain their common use cases and important differences.
+
+**What is the difference between any and unknown?**
+
+**What are generics?**
+
+Example:
+
+```
+function getFirst<T>(
+  items: T[]
+): T | undefined {
+  return items[0]
+}
+```
+
+Explain how TypeScript infers `T`.
+
+**Explain these utility types:**
+
+```
+Partial<Employee>
+Required<Employee>
+Readonly<Employee>
+Pick<Employee, 'id' | 'name'>
+Omit<Employee, 'id'>
+```
+
+**What is a union type?**
+
+```
+type Status = 'Active' | 'Inactive'
+```
+
+**What is a discriminated union?**
+
+```
+type ApiState<T> =
+  | { status: 'loading' }
+  | { status: 'success'; data: T }
+  | { status: 'error'; message: string }
+```
+
+Explain how the `status` property helps TypeScript narrow the type.
+
+### **Coding task: Generic function**
+
+Write a function called `getProperty()`.
+
+Requirements:
+
+- Accept an object.
+- Accept one of its valid property keys.
+- Return the correct property value type.
+
+Expected signature:
+
+```
+function getProperty<
+  T,
+  K extends keyof T
+>(
+  obj: T,
+  key: K
+): T[K] {
+  return obj[key]
+}
+```
+
+Explain `keyof` and `T[K]`.
+
+### **Coding task: Employee update**
+
+Create a type that allows partial employee updates without allowing the ID to change.
+
+```
+type UpdateEmployee = Partial<
+  Omit<Employee, 'id'>
+>
+```
+
+Explain why this is useful in a PATCH API.
+
+## **Round 5: API integration and debugging**
+
+### **Interview questions**
+
+**What is Axios?**
+
+Explain:
+
+- GET, POST, PUT, PATCH and DELETE.
+- Axios instances.
+- Request interceptors.
+- Response interceptors.
+- Error handling.
+
+**What is the difference between PUT and PATCH?**
+
+PUT generally replaces the resource representation. PATCH applies partial modifications.
+
+**Explain these HTTP status codes.**
+
+| Status | Meaning               |
+| ------ | --------------------- |
+| 200    | OK                    |
+| 201    | Created               |
+| 204    | No Content            |
+| 400    | Bad Request           |
+| 401    | Unauthorized          |
+| 403    | Forbidden             |
+| 404    | Not Found             |
+| 409    | Conflict              |
+| 422    | Unprocessable Content |
+| 500    | Internal Server Error |
+
+**What is the difference between Promise.all() and Promise.allSettled()?**
+
+**How do you prevent stale API responses from updating the UI?**
+
+Explain AbortController and request ID checks.
+
+### **Production debugging scenario**
+
+Your employee dashboard has three problems:
+
+- Employee API returns 401.
+- Department API returns 200.
+- Statistics API returns 500.
+
+Explain:
+
+- How you investigate each failure.
+- Whether you use Promise.all or Promise.allSettled.
+- How you display partial dashboard data.
+- How you handle authentication failures.
+
+## **Round 6: Performance, security and testing**
+
+### **Performance questions**
+
+**What are Core Web Vitals?**
+
+- LCP: Largest Contentful Paint.
+- INP: Interaction to Next Paint.
+- CLS: Cumulative Layout Shift.
+
+Good thresholds:
+
+- LCP: 2.5 seconds or less.
+- INP: 200 milliseconds or less.
+- CLS: 0.1 or less.
+
+These thresholds are evaluated at the 75th percentile.
+
+**How do you optimize a large employee list?**
+
+Discuss:
+
+- Server-side pagination.
+- Virtual scrolling.
+- Computed properties.
+- Debouncing.
+- Lazy loading.
+- Stable keys.
+
+**What is code splitting?**
+
+Explain dynamic imports and lazy-loaded Vue routes.
+
+### **Security questions**
+
+**What is XSS?**
+
+**What is CSRF?**
+
+**Why should you not store private API keys in frontend code?**
+
+**Why are route guards insufficient for authorization?**
+
+**What is the difference between authentication and authorization?**
+
+### **Testing questions**
+
+**What is the difference between unit, component, integration and E2E testing?**
+
+**What is Vitest?**
+
+**What is Vue Test Utils?**
+
+**What is mocking?**
+
+**What is code coverage?**
+
+Write a component test that verifies an EmployeeCard displays the employee name.
+
+## **Round 7: Real workplace scenarios**
+
+These questions test your practical experience rather than textbook knowledge.
+
+### **Scenario: Production bug**
+
+A developer reports:
+
+"The employee list was working yesterday. Today it shows an empty screen."
+
+Explain your debugging steps.
+
+Your answer should cover:
+
+- Reproducing the issue.
+- Browser Console.
+- Network tab.
+- API response.
+- Vue state.
+- Recent code changes.
+- Fix verification.
+
+### **Scenario: Code review**
+
+A colleague writes this code:
+
+```
+const employees = ref([])
+
+async function loadEmployees() {
+  const response = await axios.get('/employees')
+
+  employees.value = response.data
+}
+```
+
+Identify improvements involving:
+
+- API service separation.
+- Loading state.
+- Error handling.
+- TypeScript response types.
+- Reusable architecture.
+
+### **Scenario: Vue 2 to Vue 3 migration**
+
+Your team is migrating an existing application.
+
+What do you check before migrating?
+
+Discuss:
+
+- Vue APIs.
+- Global properties.
+- Filters.
+- Event bus usage.
+- `v-model`.
+- Lifecycle hooks.
+- Third-party library compatibility.
+- Router and state-management versions.
+
+### **Scenario: Agile team workflow**
+
+A Jira ticket is assigned to you.
+
+Explain the workflow:
+
+1. Understand acceptance criteria.
+2. Reproduce the issue or understand the requirement.
+3. Identify affected components and APIs.
+4. Implement the change in a feature branch.
+5. Test the implementation.
+6. Commit and push code.
+7. Raise a pull request.
+8. Address review comments.
+9. Merge and verify the change.
+
+Explain how you communicate blockers during a sprint.
+
+## **Round 8: Project-based interview**
+
+These questions relate to your Capgemini and Netgear Engage 2.0 experience. Keep your answers factual. Do not claim ownership of work you did not perform.
+
+**Introduce yourself.**
+
+Prepare a 60–90 second introduction covering:
+
+- Frontend development experience.
+- Vue.js, JavaScript and TypeScript.
+- Netgear Engage 2.0.
+- UI enhancements and bug fixes.
+- Vue 2 to Vue 3 migration support.
+- Jira and Agile workflow.
+- SonarQube and code quality.
+
+**Explain your current project.**
+
+Cover:
+
+- What the application does, based on what you are permitted to disclose.
+- Your team's responsibilities.
+- Your role.
+- Technologies used.
+- Your daily workflow.
+
+**Explain your contribution to Vue 2 to Vue 3 migration.**
+
+Be ready to explain:
+
+- What compatibility issues you encountered.
+- How you investigated them.
+- What changes you implemented.
+- How you tested the result.
+
+Only describe specific examples you personally worked on.
+
+**How do you handle production bugs?**
+
+Explain your process from reproducing the problem to verifying the fix.
+
+**How do you use SonarQube?**
+
+Explain:
+
+- Code smells.
+- Bugs.
+- Security hotspots.
+- Maintainability.
+- How you investigate and fix reported issues.
+
+**Tell me about a difficult bug you solved.**
+
+Use this structure:
+
+- Situation: What was happening?
+- Task: What were you responsible for?
+- Action: What did you investigate and change?
+- Result: What improved?
+
+**Why are you looking for a new opportunity?**
+
+Focus on professional growth, deeper technical responsibility and opportunities to work on frontend architecture and product development.
+
+## **Final coding assessment**
+
+These three tasks test whether you can independently solve practical problems.
+
+**Coding task 1: Employee filtering**
+
+Given an array of employees, return only employees who:
+
+- Have Active status.
+- Belong to Engineering.
+- Have salary greater than ₹40,000.
+
+Expected technique: `filter()`.
+
+**Coding task 2: Employee salary summary**
+
+Calculate:
+
+- Total salary.
+- Average salary.
+- Highest salary.
+
+Expected technique: `reduce()` or an appropriate combination of array methods.
+
+**Coding task 3: Vue API integration**
+
+Build a composable named `useEmployees()` that provides:
+
+- `employees`
+- `loading`
+- `error`
+- `fetchEmployees()`
+
+It must handle success, failure and loading cleanup.
+
+# **Complete Mock Interview Answer Key**
+
+## **Round 1: JavaScript fundamentals and coding**
+
+### **var, let and const**
+
+| Feature       | var                      | let                       | const                     |
+| ------------- | ------------------------ | ------------------------- | ------------------------- |
+| Scope         | Function                 | Block                     | Block                     |
+| Redeclaration | Allowed                  | Not allowed in same scope | Not allowed in same scope |
+| Reassignment  | Allowed                  | Allowed                   | Not allowed               |
+| Hoisting      | Initialized as undefined | Temporal Dead Zone        | Temporal Dead Zone        |
+
+```
+var a = 10;
+var a = 20; // Allowed
+
+let b = 10;
+b = 20; // Allowed
+
+const c = 10;
+// c = 20; // Error
+```
+
+A `const` object can still have its properties changed. The variable binding itself cannot be reassigned.
+
+```
+const employee = { name: "Ravi" };
+employee.name = "Kiran"; // Allowed
+```
+
+### **== vs ===**
+
+- `==` compares values after type conversion.
+- `===` compares values and types without type conversion.
+
+```
+5 == "5";  // true
+5 === "5"; // false
+```
+
+Prefer `===` to avoid unexpected type conversion.
+
+### **What is a closure?**
+
+A closure occurs when an inner function retains access to variables from its outer function, even after the outer function has finished executing.
+
+```
+function counter() {
+  let count = 0;
+
+  return function () {
+    count++;
+    return count;
+  };
+}
+
+const increment = counter();
+
+console.log(increment()); // 1
+console.log(increment()); // 2
+```
+
+The returned function remembers `count`.
+
+### **map, filter and reduce**
+
+- `map()` transforms each element and returns a new array.
+- `filter()` selects elements based on a condition.
+- `reduce()` combines elements into a single result or accumulated value.
+
+```
+const salaries = [30000, 40000, 50000];
+
+const increased = salaries.map(salary => salary + 5000);
+// [35000, 45000, 55000]
+
+const highSalaries = salaries.filter(salary => salary > 35000);
+// [40000, 50000]
+
+const total = salaries.reduce((sum, salary) => sum + salary, 0);
+// 120000
+```
+
+### **Explain the JavaScript event loop**
+
+JavaScript executes synchronous code on the call stack.
+
+Asynchronous callbacks wait in queues until the stack is clear.
+
+- Synchronous code runs first.
+- Promise callbacks run as microtasks.
+- Timer callbacks run as tasks, also called macrotasks.
+- The event loop coordinates execution.
+
+```
+console.log("A");
+
+setTimeout(() => console.log("B"), 0);
+
+Promise.resolve().then(() => console.log("C"));
+
+console.log("D");
+```
+
+Output:
+
+```
+A
+D
+C
+B
+```
+
+### **Coding: Two Sum**
+
+Problem: Find the indices of two numbers whose sum equals the target.
+
+Use a Hash Map.
+
+```
+function twoSum(nums, target) {
+  const map = new Map();
+
+  for (let i = 0; i < nums.length; i++) {
+    const complement = target - nums[i];
+
+    if (map.has(complement)) {
+      return [map.get(complement), i];
+    }
+
+    map.set(nums[i], i);
+  }
+
+  return [];
+}
+
+console.log(twoSum([2, 7, 11, 15], 9));
+// [0, 1]
+```
+
+Complexity:
+
+- Time: O(n)
+- Space: O(n)
+
+### **Coding: Remove duplicates**
+
+Use a Set.
+
+```
+function removeDuplicates(nums) {
+  return [...new Set(nums)];
+}
+
+console.log(removeDuplicates([1, 2, 2, 3, 3, 4]));
+// [1, 2, 3, 4]
+```
+
+Complexity:
+
+- Time: O(n) average
+- Space: O(n)
+
+### **Coding: Second-largest distinct salary**
+
+Use a single pass.
+
+```
+function secondLargestSalary(salaries) {
+  let largest = -Infinity;
+  let secondLargest = -Infinity;
+
+  for (const salary of salaries) {
+    if (salary > largest) {
+      secondLargest = largest;
+      largest = salary;
+    } else if (
+      salary < largest &&
+      salary > secondLargest
+    ) {
+      secondLargest = salary;
+    }
+  }
+
+  return secondLargest === -Infinity
+    ? null
+    : secondLargest;
+}
+
+console.log(secondLargestSalary([30000, 50000, 40000, 50000]));
+// 40000
+```
+
+Complexity:
+
+- Time: O(n)
+- Space: O(1)
+
+## **Round 2: Vue.js**
+
+### **Vue 2 vs Vue 3**
+
+| Vue 2                     | Vue 3                          |
+| ------------------------- | ------------------------------ |
+| `new Vue()`               | `createApp()`                  |
+| Options API commonly used | Composition API supported      |
+| Object.defineProperty     | Proxy-based reactivity         |
+| Filters supported         | Filters removed                |
+| Instance Events API       | `$on`, `$off`, `$once` removed |
+| `beforeDestroy`           | `beforeUnmount`                |
+
+Vue 3 provides improved reactivity, TypeScript support and application organization.
+
+### **ref vs reactive**
+
+`ref()` works with primitive values and objects. In JavaScript, access its value using `.value`.
+
+```
+const count = ref(0);
+count.value++;
+```
+
+`reactive()` creates a reactive proxy for an object.
+
+```
+const employee = reactive({
+  name: "Ravi",
+  salary: 40000
+});
+
+employee.salary = 45000;
+```
+
+Use `ref()` when you want a simple reactive variable. Use `reactive()` when grouping related object properties is useful.
+
+### **computed vs watch**
+
+`computed()` derives a value from reactive state and caches it until its dependencies change.
+
+```
+const activeEmployees = computed(() =>
+  employees.value.filter(
+    employee => employee.status === "Active"
+  )
+);
+```
+
+`watch()` runs a callback when a watched source changes. Use it for side effects such as API calls or saving preferences.
+
+```
+watch(search, value => {
+  console.log("Search changed:", value);
+});
+```
+
+### **Props and emits**
+
+Props pass data from parent to child.
+
+Emits send events from child to parent.
+
+Parent:
+
+```
+<EmployeeCard
+  :employee="employee"
+  @delete="deleteEmployee"
+/>
+```
+
+Child:
+
+```
+<script setup>
+defineProps({
+  employee: {
+    type: Object,
+    required: true
+  }
+});
+
+const emit = defineEmits(["delete"]);
+</script>
+
+<template>
+  <button @click="emit('delete', employee.id)">
+    Delete
+  </button>
+</template>
+```
+
+Do not directly mutate props inside the child.
+
+### **Vue lifecycle hooks**
+
+Important Composition API hooks:
+
+- `onBeforeMount()`: before mounting.
+- `onMounted()`: after mounting.
+- `onBeforeUpdate()`: before a reactive update.
+- `onUpdated()`: after a reactive update.
+- `onBeforeUnmount()`: before component removal.
+- `onUnmounted()`: after component removal.
+
+Example:
+
+```
+onMounted(() => {
+  fetchEmployees();
+});
+
+onUnmounted(() => {
+  console.log("Component removed");
+});
+```
+
+### **What is Pinia?**
+
+Pinia is Vue's official state management library.
+
+It stores shared application state and exposes actions and getters.
+
+Use it when multiple components need access to the same state.
+
+```
+export const useEmployeeStore = defineStore(
+  "employees",
+  {
+    state: () => ({
+      employees: []
+    }),
+
+    getters: {
+      activeEmployees: state =>
+        state.employees.filter(
+          employee => employee.status === "Active"
+        )
+    },
+
+    actions: {
+      setEmployees(data) {
+        this.employees = data;
+      }
+    }
+  }
+);
+```
+
+### **What is a composable?**
+
+A composable is a function that reuses stateful Composition API logic.
+
+Example:
+
+```
+export function useCounter() {
+  const count = ref(0);
+
+  function increment() {
+    count.value++;
+  }
+
+  return {
+    count,
+    increment
+  };
+}
+```
+
+Use composables to separate reusable logic from component presentation.
+
+### **What is Vue Router?**
+
+Vue Router handles navigation between pages in a Vue application.
+
+```
+const routes = [
+  {
+    path: "/employees",
+    component: EmployeesView
+  },
+  {
+    path: "/employees/:id",
+    component: EmployeeDetails
+  }
+];
+```
+
+Use `router.push()` for programmatic navigation.
+
+Use route guards to control navigation, but enforce authorization on the backend too.
+
+## **Round 3: Vue practical coding**
+
+### **Employee search**
+
+```
+<script setup>
+import { ref, computed } from "vue";
+
+const search = ref("");
+
+const employees = ref([
+  { id: 1, name: "Ravi", department: "Engineering" },
+  { id: 2, name: "Priya", department: "HR" },
+  { id: 3, name: "Arun", department: "Engineering" }
+]);
+
+const filteredEmployees = computed(() => {
+  const query = search.value.toLowerCase().trim();
+
+  return employees.value.filter(employee =>
+    employee.name.toLowerCase().includes(query)
+  );
+});
+</script>
+
+<template>
+  <input v-model="search" placeholder="Search employees" />
+
+  <div v-for="employee in filteredEmployees" :key="employee.id">
+    {{ employee.name }}
+  </div>
+</template>
+```
+
+### **Child-to-parent event**
+
+Child:
+
+```
+<script setup>
+const emit = defineEmits(["employeeSelected"]);
+
+function selectEmployee(id) {
+  emit("employeeSelected", id);
+}
+</script>
+
+<template>
+  <button @click="selectEmployee(10)">
+    Select
+  </button>
+</template>
+```
+
+Parent:
+
+```
+<EmployeeList @employeeSelected="handleSelection" />
+```
+
+```
+function handleSelection(id) {
+  console.log("Selected employee:", id);
+}
+```
+
+### **Reactivity destructuring problem**
+
+Problem:
+
+```
+const employee = reactive({
+  name: "Ravi",
+  salary: 40000
+});
+
+const { name } = employee;
+```
+
+`name` is now a normal variable. It does not retain the reactive connection to `employee.name`.
+
+Solution:
+
+```
+const { name, salary } = toRefs(employee);
+```
+
+Now both properties remain reactive refs.
+
+### **Watcher causing an infinite loop**
+
+Problem:
+
+```
+watch(count, () => {
+  count.value++;
+});
+```
+
+Every change triggers the watcher, which changes `count` again.
+
+Safer approach:
+
+```
+watch(count, (newValue) => {
+  if (newValue < 10) {
+    console.log(newValue);
+  }
+});
+```
+
+The callback should not repeatedly modify its own watched source without a clear stopping condition.
+
+## **Round 4: TypeScript**
+
+### **interface vs type**
+
+Both define types for objects.
+
+```
+interface Employee {
+  id: number;
+  name: string;
+}
+
+type Status = "Active" | "Inactive";
+```
+
+An interface supports declaration merging and extension.
+
+A type alias supports unions, intersections, primitives and other type expressions.
+
+### **any vs unknown**
+
+`any` disables type checking for that value.
+
+`unknown` requires type checking before you use the value.
+
+```
+let value: unknown = "Hello";
+
+if (typeof value === "string") {
+  console.log(value.toUpperCase());
+}
+```
+
+Prefer `unknown` when the incoming type is not known.
+
+### **What are generics?**
+
+Generics let you write reusable code while preserving type information.
+
+```
+function getFirst<T>(items: T[]): T | undefined {
+  return items[0];
+}
+
+const firstName = getFirst<string>(["Ravi", "Priya"]);
+const firstNumber = getFirst<number>([10, 20]);
+```
+
+### **TypeScript utility types**
+
+```
+interface Employee {
+  id: number;
+  name: string;
+  email: string;
+  salary: number;
+}
+```
+
+- `Partial<Employee>` makes every property optional.
+- `Required<Employee>` makes optional properties required.
+- `Readonly<Employee>` makes properties readonly.
+- `Pick<Employee, "name" | "email">` selects specific properties.
+- `Omit<Employee, "id">` excludes a property.
+
+Example:
+
+```
+type CreateEmployee = Omit<Employee, "id">;
+
+type UpdateEmployee = Partial<CreateEmployee>;
+```
+
+### **Union and discriminated union**
+
+A union accepts one of several types.
+
+```
+type Status = "Active" | "Inactive";
+```
+
+A discriminated union uses a shared property to distinguish different object shapes.
+
+```
+type ApiState<T> =
+  | { status: "loading" }
+  | { status: "success"; data: T }
+  | { status: "error"; message: string };
+```
+
+### **Generic getProperty function**
+
+```
+function getProperty<T, K extends keyof T>(
+  obj: T,
+  key: K
+): T[K] {
+  return obj[key];
+}
+
+const employee = {
+  id: 1,
+  name: "Ravi",
+  salary: 40000
+};
+
+const name = getProperty(employee, "name");
+```
+
+`keyof T` restricts the key to actual properties of the object.
+
+`T[K]` returns the type of the selected property.
+
+### **UpdateEmployee type**
+
+```
+interface Employee {
+  id: number;
+  name: string;
+  email: string;
+  department: string;
+  salary: number;
+}
+
+type UpdateEmployee = Partial<Omit<Employee, "id">>;
+
+function updateEmployee(
+  id: number,
+  data: UpdateEmployee
+) {
+  console.log(id, data);
+}
+```
+
+## **Round 5: API integration and debugging**
+
+### **How do you integrate an API using Axios?**
+
+Create a reusable Axios instance.
+
+```
+import axios from "axios";
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL,
+  timeout: 10000,
+  headers: {
+    "Content-Type": "application/json"
+  }
+});
+
+export default api;
+```
+
+Create a service:
+
+```
+export function getEmployees() {
+  return api.get("/employees");
+}
+```
+
+Call it from a composable or store, not directly throughout every component.
+
+### **HTTP methods**
+
+| Method | Purpose                     |
+| ------ | --------------------------- |
+| GET    | Retrieve data               |
+| POST   | Create data                 |
+| PUT    | Replace a resource          |
+| PATCH  | Partially update a resource |
+| DELETE | Delete a resource           |
+
+### **Important HTTP status codes**
+
+| Code | Meaning                                          |
+| ---- | ------------------------------------------------ |
+| 200  | OK                                               |
+| 201  | Created                                          |
+| 204  | Successful, no response body                     |
+| 400  | Bad Request                                      |
+| 401  | Unauthorized, authentication required or invalid |
+| 403  | Forbidden                                        |
+| 404  | Not Found                                        |
+| 409  | Conflict                                         |
+| 500  | Internal Server Error                            |
+| 503  | Service Unavailable                              |
+
+### **Promise.all vs Promise.allSettled**
+
+`Promise.all()` succeeds when every promise succeeds. It rejects when one rejects.
+
+```
+const [employees, departments] = await Promise.all([
+  getEmployees(),
+  getDepartments()
+]);
+```
+
+`Promise.allSettled()` returns the outcome of every promise, whether fulfilled or rejected.
+
+```
+const results = await Promise.allSettled([
+  getEmployees(),
+  getDepartments(),
+  getStatistics()
+]);
+```
+
+Use `Promise.allSettled()` when the dashboard should show available sections even if one API fails.
+
+Neither method automatically cancels the other requests when one fails.
+
+### **How do you prevent stale search results?**
+
+Use `AbortController` to cancel an older request.
+
+```
+let controller;
+
+async function searchEmployees(query) {
+  controller?.abort();
+
+  controller = new AbortController();
+
+  try {
+    const response = await fetch(
+      `/api/employees?search=${encodeURIComponent(query)}`,
+      { signal: controller.signal }
+    );
+
+    return await response.json();
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      throw error;
+    }
+  }
+}
+```
+
+Debouncing reduces how often requests start. Cancellation prevents older requests from continuing to consume resources or updating the UI.
+
+### **How do you handle partial dashboard failures?**
+
+Use `Promise.allSettled()` and track each section's state separately.
+
+```
+const results = await Promise.allSettled([
+  getEmployees(),
+  getDepartments(),
+  getStatistics()
+]);
+
+const employeesResult = results[0];
+const departmentsResult = results[1];
+const statisticsResult = results[2];
+```
+
+Show successful data and an error message for the failed section.
+
+## **Round 6: Performance, security and testing**
+
+### **Core Web Vitals**
+
+| Metric | Good threshold | Measures                   |
+| ------ | -------------- | -------------------------- |
+| LCP    | ≤ 2.5 seconds  | Loading performance        |
+| INP    | ≤ 200 ms       | Interaction responsiveness |
+| CLS    | ≤ 0.1          | Visual stability           |
+
+### **How do you optimize a large employee list?**
+
+- Use server-side pagination.
+- Use virtual scrolling for long lists.
+- Avoid unnecessary reactive state.
+- Use computed properties for derived data.
+- Add stable keys to `v-for`.
+- Profile before changing code.
+
+### **What is code splitting?**
+
+Code splitting separates an application into smaller bundles.
+
+Load a route only when the user visits it.
+
+```
+const routes = [
+  {
+    path: "/employees",
+    component: () => import("./views/EmployeesView.vue")
+  }
+];
+```
+
+This reduces the initial JavaScript bundle.
+
+### **What is XSS?**
+
+Cross-Site Scripting occurs when an attacker injects malicious script content into a page.
+
+Prevention:
+
+- Use Vue's normal text interpolation.
+- Avoid rendering untrusted content with `v-html`.
+- Sanitize HTML when rich HTML rendering is necessary.
+- Apply a suitable Content Security Policy.
+
+### **What is CSRF?**
+
+Cross-Site Request Forgery tricks a browser into sending an unwanted authenticated request.
+
+Common protections include:
+
+- CSRF tokens.
+- Appropriate `SameSite` cookie settings.
+- Origin and referer validation where appropriate.
+
+CORS alone is not a CSRF defense.
+
+### **Authentication vs authorization**
+
+- Authentication verifies who the user is.
+- Authorization determines what the user is allowed to do.
+
+A frontend route guard improves user experience. The backend must enforce permissions for every protected operation.
+
+### **How do you test a Vue component?**
+
+Use Vitest and Vue Test Utils.
+
+```
+import { mount } from "@vue/test-utils";
+import { describe, it, expect } from "vitest";
+import EmployeeCard from "./EmployeeCard.vue";
+
+describe("EmployeeCard", () => {
+  it("displays the employee name", () => {
+    const wrapper = mount(EmployeeCard, {
+      props: {
+        employee: {
+          id: 1,
+          name: "Ravi"
+        }
+      }
+    });
+
+    expect(wrapper.text()).toContain("Ravi");
+  });
+});
+```
+
+Test:
+
+- Rendered content.
+- Props.
+- Emitted events.
+- User interactions.
+- Loading and error states.
+- Validation.
+
+### **Unit, integration and end-to-end testing**
+
+- Unit testing checks a small function or unit.
+- Integration testing checks how multiple parts work together.
+- End-to-end testing checks a complete user workflow in a browser.
+
+## **Round 7: Workplace scenarios**
+
+### **Production page suddenly shows a blank screen. What do you do?**
+
+1. Reproduce the issue.
+2. Check the browser Console.
+3. Check Network requests.
+4. Identify the failing component or API.
+5. Check recent code changes.
+6. Check environment variables and deployment configuration.
+7. Fix the root cause.
+8. Test the fix.
+9. Verify production after deployment.
+
+A strong interview answer:
+
+“I first check whether the issue affects all users or a specific workflow. I inspect the Console and Network tabs to identify JavaScript errors or failed API requests. Then I trace the issue to the responsible component or service, fix it, test the affected flow and verify the production deployment.”
+
+### **How do you handle code review feedback?**
+
+- Read each comment carefully.
+- Understand the reason behind the suggestion.
+- Make the required changes.
+- Run tests and lint checks.
+- Push the updated code.
+- Reply to the reviewer.
+- Discuss respectfully if you have a different technical reason.
+
+### **How do you approach Vue 2 to Vue 3 migration?**
+
+1. Review dependencies and third-party compatibility.
+2. Identify removed and changed APIs.
+3. Update application initialization.
+4. Migrate lifecycle hooks and component APIs.
+5. Replace filters and removed Events API usage.
+6. Update `v-model` behavior where needed.
+7. Test routing, state management and major workflows.
+8. Fix compatibility and regression issues.
+
+### **Explain your Agile workflow**
+
+A typical Scrum sprint lasts one to four weeks. Two weeks is common.
+
+Typical activities:
+
+- Sprint planning: select work and define the sprint goal.
+- Daily stand-up: share progress and blockers.
+- Development: implement assigned tickets.
+- Code review: review changes before merging.
+- Testing: verify functionality and regressions.
+- Sprint review: demonstrate completed work.
+- Retrospective: discuss improvements.
+
+A sprint is a time-boxed iteration. Agile is a broader approach, while Scrum is one framework used to implement it.
+
+## **Round 8: Project-based interview**
+
+### **Tell me about yourself**
+
+Use this version as a base:
+
+“I’m a Front-End Developer at Capgemini with over two years of experience working with Vue.js, JavaScript and TypeScript.
+
+Currently, I’m working on the Netgear Engage 2.0 project as part of an Agile team. My responsibilities include implementing UI enhancements, resolving bugs, debugging issues and improving code quality by addressing SonarQube code smells.
+
+I’ve also worked on Vue 2 to Vue 3 migration activities and resolved UI and compatibility issues. I use tools such as Git, GitHub, Jira and VS Code in my development workflow.
+
+I’m looking for an opportunity where I can strengthen my frontend engineering skills and contribute to building reliable, maintainable applications.”
+
+### **Explain your current project**
+
+“My current project is Netgear Engage 2.0. I work on the frontend using Vue.js, JavaScript and TypeScript.
+
+My responsibilities include implementing UI enhancements, resolving Jira tickets, debugging issues, fixing UI and compatibility problems, and addressing SonarQube code smells.
+
+I work with the team through the Agile development process, including code changes, reviews and testing.”
+
+### **What was your role in Vue 2 to Vue 3 migration?**
+
+“I supported Vue 2 to Vue 3 migration activities. I worked on identifying and resolving compatibility issues, updating affected UI functionality and verifying that the migrated components behaved as expected.
+
+I also checked for regressions after the changes.”
+
+Only describe migration tasks you personally performed. Do not claim ownership of the entire migration unless you had it.
+
+### **How do you handle production bugs?**
+
+“I first reproduce the issue and understand its impact. I inspect browser logs, Network requests and the relevant component or API flow. After identifying the root cause, I implement a focused fix and test the affected functionality. I also check related flows to avoid regressions.”
+
+### **How do you improve code quality?**
+
+“I review SonarQube findings, understand the underlying code issue and refactor the affected code. I focus on readability, maintainability, avoiding duplication and following the project's coding standards. I then verify the changes through testing.”
+
+### **Describe a difficult bug you fixed**
+
+Use a real example from your work. Structure your answer like this:
+
+- Situation: What was the issue?
+- Task: What were you responsible for?
+- Action: How did you investigate and fix it?
+- Result: What changed after the fix?
+
+Do not invent a production incident or a result. Use a Jira ticket you personally handled.
+
+### **Why are you looking for a new opportunity?**
+
+“I’m grateful for the experience I’ve gained in my current role. I’ve developed practical skills in Vue.js, JavaScript, TypeScript, debugging and working in an Agile team. I’m now looking for an opportunity to take on more challenging frontend responsibilities, strengthen my technical skills and contribute to larger engineering problems.”
+
+## **Final coding assessment**
+
+### **Task: Filter active Engineering employees with salary above ₹40,000**
+
+```
+const employees = [
+  {
+    id: 1,
+    name: "Ravi",
+    department: "Engineering",
+    salary: 50000,
+    status: "Active"
+  },
+  {
+    id: 2,
+    name: "Priya",
+    department: "HR",
+    salary: 45000,
+    status: "Active"
+  },
+  {
+    id: 3,
+    name: "Arun",
+    department: "Engineering",
+    salary: 35000,
+    status: "Active"
+  },
+  {
+    id: 4,
+    name: "Meena",
+    department: "Engineering",
+    salary: 60000,
+    status: "Inactive"
+  }
+];
+
+const result = employees.filter(employee =>
+  employee.department === "Engineering" &&
+  employee.salary > 40000 &&
+  employee.status === "Active"
+);
+
+console.log(result);
+```
+
+Output:
+
+```
+[
+  {
+    id: 1,
+    name: "Ravi",
+    department: "Engineering",
+    salary: 50000,
+    status: "Active"
+  }
+]
+```
+
+Technique: Filter.
+
+### **Task: Calculate total, average and highest salary using reduce**
+
+```
+const salaries = [30000, 40000, 50000, 60000];
+
+const summary = salaries.reduce(
+  (result, salary) => {
+    result.total += salary;
+    result.highest = Math.max(result.highest, salary);
+
+    return result;
+  },
+  {
+    total: 0,
+    highest: -Infinity
+  }
+);
+
+summary.average = salaries.length
+  ? summary.total / salaries.length
+  : 0;
+
+console.log(summary);
+```
+
+Output:
+
+```
+{
+  total: 180000,
+  highest: 60000,
+  average: 45000
+}
+```
+
+Technique: Reduce.
+
+### **Task: Create a useEmployees composable**
+
+```
+import { ref } from "vue";
+import axios from "axios";
+
+interface Employee {
+  id: number;
+  name: string;
+  email: string;
+  department: string;
+  salary: number;
+  status: "Active" | "Inactive";
+}
+
+export function useEmployees() {
+  const employees = ref<Employee[]>([]);
+  const loading = ref(false);
+  const error = ref<string | null>(null);
+
+  async function fetchEmployees() {
+    loading.value = true;
+    error.value = null;
+
+    try {
+      const response = await axios.get<Employee[]>(
+        "/api/employees"
+      );
+
+      employees.value = response.data;
+    } catch (err) {
+      error.value = "Failed to load employees";
+      console.error(err);
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  return {
+    employees,
+    loading,
+    error,
+    fetchEmployees
+  };
+}
+```
+
+The composable separates reusable employee-fetching logic from the component.
