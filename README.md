@@ -26525,3 +26525,305 @@ src/
 | What does `extends` do?    | Restricts the types accepted by a generic. |
 | Why use generics?          | Reusable code with type safety.            |
 
+# **TypeScript Utility Types**
+
+Utility types are built-in TypeScript tools. They help you create new types from existing types without rewriting the same properties.
+
+You'll use them in real projects for:
+
+- Updating employee details.
+- Creating read-only data.
+- Selecting specific employee properties.
+- Removing unnecessary properties.
+- Managing API responses.
+- Handling different employee statuses.
+
+We'll learn each utility type with examples.
+
+For example, consider an employee:
+
+```
+interface Employee {
+    id: number;
+    name: string;
+    email: string;
+    department: string;
+    salary: number;
+    isActive: boolean;
+}
+```
+
+Whenever you create an employee object, TypeScript expects all six properties.
+
+```
+const employee: Employee = {
+    id: 101,
+    name: "Rahul",
+    email: "rahul@example.com",
+    department: "IT",
+    salary: 45000,
+    isActive: true
+};
+```
+
+But real applications have different requirements.
+
+- When adding an employee, you might not have an ID yet.
+- When updating an employee, you might change only the salary.
+- When displaying an employee card, you might need only the name and department.
+- When displaying employee details, you might want to prevent accidental changes.
+- When managing department statistics, you might need an object with specific keys.
+
+Should you create a separate interface for every situation?
+
+You could, but it creates unnecessary repeated code.
+
+TypeScript provides built-in types called Utility Types. They help you transform existing types into new types.
+
+For example:
+
+```
+type EmployeeUpdate = Partial<Employee>;
+```
+
+Instead of manually writing another interface with six optional properties, `Partial` transforms the existing `Employee` type.
+
+The original interface remains unchanged.
+
+## **Understanding the eight Utility Types**
+
+We'll study these individually.
+
+| Utility type    | Main purpose               |
+| --------------- | -------------------------- |
+| `Partial<T>`    | Makes properties optional  |
+| `Required<T>`   | Makes properties mandatory |
+| `Readonly<T>`   | Makes properties readonly  |
+| `Pick<T, K>`    | Selects properties         |
+| `Omit<T, K>`    | Removes properties         |
+| `Record<K, T>`  | Creates an object type     |
+| `Exclude<T, U>` | Removes union members      |
+| `Extract<T, U>` | Keeps union members        |
+
+### 1. `Partial<T>`
+
+Makes all properties in `T` optional (`?`). This is ideal for update functions (like `PATCH` API requests) where you only pass the fields that changed.
+
+```typescript
+// Syntax
+type EmployeeUpdate = Partial<Employee>;
+
+// Equivalent to:
+// {
+//     id?: number;
+//     name?: string;
+//     email?: string;
+//     department?: string;
+//     salary?: number;
+//     isActive?: boolean;
+// }
+
+function updateEmployee(id: number, updates: Partial<Employee>) {
+    console.log(`Updating employee ${id} with:`, updates);
+}
+
+// Valid: Only passing the fields we want to change
+updateEmployee(101, { salary: 52000, department: "Engineering" });
+
+```
+
+### 2. `Required<T>`
+
+The exact opposite of `Partial<T>`. It converts all optional properties in `T` into mandatory ones.
+
+```typescript
+interface EmployeeDraft {
+    id?: number;
+    name?: string;
+    email?: string;
+}
+
+// Syntax: Forces every property to be present before saving to the database
+type CompleteEmployeeDraft = Required<EmployeeDraft>;
+
+const readyToSave: CompleteEmployeeDraft = {
+    id: 102,
+    name: "Priya",
+    email: "priya@example.com" // Omitting any field here causes a TypeScript error
+};
+
+```
+
+### 3. `Readonly<T>`
+
+Prevents properties from being reassigned after the object is created. Useful for displaying sensitive employee records or passing state in UI components where mutations should be blocked.
+
+```typescript
+// Syntax
+type LockedEmployee = Readonly<Employee>;
+
+const archivedEmployee: LockedEmployee = {
+    id: 101,
+    name: "Rahul",
+    email: "rahul@example.com",
+    department: "IT",
+    salary: 45000,
+    isActive: false
+};
+
+// Error: Cannot assign to 'salary' because it is a read-only property.
+// archivedEmployee.salary = 60000;
+
+```
+
+### 4. `Pick<T, K>`
+
+Constructs a new type by selecting a specific set of properties (`K`) from `T`. Use this when building lightweight UI views, such as a directory card.
+
+```typescript
+// Syntax: Pick<Type, "prop1" | "prop2">
+type EmployeeCard = Pick<Employee, "id" | "name" | "department">;
+
+const cardData: EmployeeCard = {
+    id: 101,
+    name: "Rahul",
+    department: "IT"
+};
+
+```
+
+### 5. `Omit<T, K>`
+
+Constructs a new type by taking all properties from `T` and removing the specified keys (`K`). Commonly used when creating a new record before the backend generates an `id`, or when stripping sensitive fields like `salary`.
+
+```typescript
+// Syntax: Omit<Type, "propToRemove1" | "propToRemove2">
+type NewEmployeeInput = Omit<Employee, "id">;
+type PublicEmployeeProfile = Omit<Employee, "salary" | "email">;
+
+const newHire: NewEmployeeInput = {
+    name: "Ananya",
+    email: "ananya@example.com",
+    department: "HR",
+    salary: 40000,
+    isActive: true
+};
+
+```
+
+### 6. `Record<K, T>`
+
+Creates an object type whose property keys are `K` and whose property values are `T`. Great for dictionaries, lookup maps, and department summaries.
+
+```typescript
+type Department = "IT" | "HR" | "Finance";
+
+// Syntax: Record<KeyType, ValueType>
+type DepartmentHeadcount = Record<Department, number>;
+
+const headcount: DepartmentHeadcount = {
+    IT: 24,
+    HR: 5,
+    Finance: 8
+};
+
+```
+
+### 7. `Exclude<T, U>`
+
+Works on **union types** (not object interfaces). It removes any member from union `T` that is assignable to `U`.
+
+```typescript
+type EmployeeRole = "Admin" | "Manager" | "Developer" | "Intern";
+
+// Syntax: Exclude<UnionType, ExcludedMembers>
+type FullTimeRole = Exclude<EmployeeRole, "Intern">; 
+// Result: "Admin" | "Manager" | "Developer"
+
+const role: FullTimeRole = "Developer"; // Valid
+// const invalidRole: FullTimeRole = "Intern"; // Error
+
+```
+
+### 8. `Extract<T, U>`
+
+Also works on **union types**. It keeps only the members in `T` that are also present in `U` (finding the overlap between two unions).
+
+```typescript
+type AllStatuses = "Active" | "OnLeave" | "Terminated" | "Suspended";
+type PayrollEligibleStatuses = "Active" | "OnLeave" | "Retired";
+
+// Syntax: Extract<UnionType, OverlappingMembers>
+type PaidStatus = Extract<AllStatuses, PayrollEligibleStatuses>;
+// Result: "Active" | "OnLeave"
+
+const currentStatus: PaidStatus = "OnLeave"; // Valid
+
+```
+
+
+## **Connecting Everything: Employee Management System**
+
+In a production app, you often combine utility types to model your service layer cleanly:
+
+```typescript
+// 1. Payload sent when registering a new employee (no ID yet)
+export type CreateEmployeeDTO = Omit<Employee, "id">;
+
+// 2. Payload sent when editing an employee (any field optional, except ID cannot be changed)
+export type UpdateEmployeeDTO = Partial<Omit<Employee, "id">>;
+
+// 3. Immutable response returned to the frontend UI
+export type EmployeeResponse = Readonly<Employee>;
+
+function saveEmployee(data: CreateEmployeeDTO): EmployeeResponse {
+    return {
+        id: Math.floor(Math.random() * 1000),
+        ...data
+    };
+}
+
+```
+
+## **Common Interview Questions**
+
+1. **What is the difference between `Pick`/`Omit` and `Extract`/`Exclude`?**
+`Pick` and `Omit` operate on **object property keys** (interfaces/types). `Extract` and `Exclude` operate on **union members** (e.g., `"a" | "b" | "c"`).
+2. **Does `Readonly<T>` make nested objects immutable?**
+No. `Readonly<T>` is **shallow**. If `Employee` had a nested `address: { city: string }` property, `employee.address.city = "Mumbai"` would still be allowed unless you write a custom recursive `DeepReadonly<T>` type.
+3. **How does `Partial<T>` work under the hood?**
+It uses a **mapped type** that iterates over every key in `T` using `keyof T` and adds the `?` modifier:
+```typescript
+type MyPartial<T> = {
+    [P in keyof T]?: T[P];
+};
+
+
+## **Exercises**
+
+Try solving these four tasks using the `Employee` interface before checking the solutions below:
+
+1. Create a type `EmployeeContact` that contains **only** `name` and `email`.
+2. Create a type `SafeEmployee` that removes `salary` and makes all remaining fields **read-only**.
+3. Given `type AccessLevel = "read" | "write" | "delete" | "admin"`, create a type `StandardAccess` that removes `"delete"` and `"admin"`.
+4. Create a dictionary type `EmployeeDirectory` that maps an employee's numeric `id` (`number`) to an `Employee` object.
+
+---
+
+### **Solutions**
+
+```typescript
+// 1. Pick specific fields
+type EmployeeContact = Pick<Employee, "name" | "email">;
+
+// 2. Combine Readonly and Omit
+type SafeEmployee = Readonly<Omit<Employee, "salary">>;
+
+// 3. Exclude union members
+type AccessLevel = "read" | "write" | "delete" | "admin";
+type StandardAccess = Exclude<AccessLevel, "delete" | "admin">;
+
+// 4. Record mapping number keys to Employee values
+type EmployeeDirectory = Record<number, Employee>;
+
+```
