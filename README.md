@@ -26825,3 +26825,1617 @@ type StandardAccess = Exclude<AccessLevel, "delete" | "admin">;
 // 4. Record mapping number keys to Employee values
 type EmployeeDirectory = Record<number, Employee>;
 ```
+
+# **Practical exercises and solutions for TypeScript Utility Types**
+
+We'll now apply all eight utility types in your Employee Management System.
+
+You have already studied the definitions. This section focuses on writing code, choosing the correct utility type, understanding errors, and solving interview-style problems.
+
+We'll work through each problem with:
+
+- The requirement.
+- How to identify the correct utility type.
+- The complete solution.
+- Why the solution works.
+- Common mistakes.
+- An interview connection.
+
+## **Foundation: Employee type**
+
+We'll use this interface throughout the exercises.
+
+```
+interface Employee {
+    id: number;
+    name: string;
+    email: string;
+    department: string;
+    salary: number;
+    isActive: boolean;
+}
+```
+
+Example employee:
+
+```
+const employee: Employee = {
+    id: 101,
+    name: "Rahul",
+    email: "rahul@example.com",
+    department: "IT",
+    salary: 45000,
+    isActive: true
+};
+```
+
+Keep this type in mind. Every exercise changes how we use this employee data.
+
+## **Exercise: Update only selected employee properties**
+
+Requirement:
+
+Your Employee Management System has an Edit Employee feature.
+
+When a user edits an employee, they might change only the salary. They should not have to send every employee property.
+
+For example:
+
+```
+{
+    salary: 50000
+}
+```
+
+Or:
+
+```
+{
+    name: "Rahul Kumar",
+    salary: 50000
+}
+```
+
+Which utility type should you use?
+
+Think about the requirement:
+
+- All original properties must remain available.
+- Every property must become optional.
+- The user should send only the properties they want to update.
+
+The correct choice is `Partial<T>`.
+
+### **Complete solution**
+
+```
+type EmployeeUpdate = Partial<Employee>;
+
+function updateEmployee(
+    id: number,
+    updates: EmployeeUpdate
+): void {
+    console.log("Updating employee:", id);
+    console.log("Changes:", updates);
+}
+```
+
+Call the function:
+
+```
+updateEmployee(101, {
+    salary: 50000
+});
+
+updateEmployee(101, {
+    name: "Rahul Kumar",
+    department: "Finance"
+});
+```
+
+Both calls are valid.
+
+This is invalid:
+
+```
+updateEmployee(101, {
+    age: 30
+});
+```
+
+Why? Because `age` does not exist in the original `Employee` interface.
+
+### **How this works in a real Vue project**
+
+Imagine your component receives an employee ID and the edited fields.
+
+```
+function saveEmployeeChanges(
+    id: number,
+    updates: Partial<Employee>
+): void {
+    const employeeIndex = employees.value.findIndex(
+        employee => employee.id === id
+    );
+
+    if (employeeIndex === -1) {
+        return;
+    }
+
+    Object.assign(
+        employees.value[employeeIndex],
+        updates
+    );
+}
+```
+
+Here:
+
+- `findIndex()` finds the employee.
+- `Partial<Employee>` allows incomplete updates.
+- `Object.assign()` applies the changed properties.
+- The original employee properties remain unless overwritten.
+
+This example assumes `employees` is a Vue `ref<Employee[]>`.
+
+Important: This is a local state update. In a real application, you would usually send the update to your API first and handle loading and error states.
+
+## **Exercise: Make every employee form field mandatory**
+
+Requirement:
+
+Your employee registration form allows users to enter their name and email first. Department and salary are optional while they are filling in the form.
+
+Before submitting the form, your application must ensure every field has a value.
+
+Which utility type should you use?
+
+The correct choice is `Required<T>`.
+
+### **Complete solution**
+
+```
+interface EmployeeForm {
+    name: string;
+    email: string;
+    department?: string;
+    salary?: number;
+}
+
+type CompleteEmployeeForm = Required<EmployeeForm>;
+
+function submitEmployee(
+    employee: CompleteEmployeeForm
+): void {
+    console.log("Employee submitted:", employee);
+}
+```
+
+Valid:
+
+```
+submitEmployee({
+    name: "Priya",
+    email: "priya@example.com",
+    department: "HR",
+    salary: 40000
+});
+```
+
+Invalid:
+
+```
+submitEmployee({
+    name: "Priya",
+    email: "priya@example.com"
+});
+```
+
+TypeScript reports that `department` and `salary` are missing.
+
+### **Vue form example**
+
+```
+import { reactive } from "vue";
+
+interface EmployeeForm {
+    name: string;
+    email: string;
+    department?: string;
+    salary?: number;
+}
+
+type CompleteEmployeeForm = Required<EmployeeForm>;
+
+const form = reactive<EmployeeForm>({
+    name: "",
+    email: "",
+    department: "",
+    salary: undefined
+});
+
+function submitForm(): void {
+    if (
+        !form.name ||
+        !form.email ||
+        !form.department ||
+        form.salary === undefined
+    ) {
+        console.log("Please complete all fields");
+        return;
+    }
+
+    const completeData: CompleteEmployeeForm = {
+        name: form.name,
+        email: form.email,
+        department: form.department,
+        salary: form.salary
+    };
+
+    console.log(completeData);
+}
+```
+
+Why do we check `salary === undefined` instead of `!form.salary`?
+
+Because zero is a valid number in JavaScript, and `!0` evaluates to `true`. Checking for `undefined` avoids treating zero as a missing value.
+
+Also remember: `Required<T>` changes the TypeScript type. It does not validate user input automatically. Your application still needs runtime validation.
+
+### **Common mistake**
+
+This does not work as an automatic conversion:
+
+```
+const completeData: Required<EmployeeForm> = form;
+```
+
+The compiler still sees optional properties in `form`. You must validate and construct data whose type satisfies the required properties.
+
+### **Interview question**
+
+Does `Required<T>` fill missing properties with default values?
+
+Answer: No. It changes optional properties into required properties at compile time. You must supply the actual values yourself.
+
+## **Exercise: Prevent accidental changes to employee data**
+
+Requirement:
+
+Your employee details component displays information received from the parent component.
+
+The component should read employee information but must not change the employee's ID, name, salary, or department.
+
+Which utility type should you use?
+
+The correct choice is `Readonly<T>`.
+
+### **Complete solution**
+
+```
+function displayEmployee(
+    employee: Readonly<Employee>
+): void {
+    console.log("Name:", employee.name);
+    console.log("Department:", employee.department);
+    console.log("Salary:", employee.salary);
+}
+```
+
+This is allowed:
+
+```
+displayEmployee(employee);
+```
+
+This is not allowed:
+
+```
+function changeEmployee(
+    employee: Readonly<Employee>
+): void {
+    employee.salary = 60000;
+}
+```
+
+TypeScript reports an error because `salary` is readonly.
+
+### **Vue component example**
+
+Suppose you create an employee details component.
+
+```
+<script setup lang="ts">
+interface Employee {
+    id: number;
+    name: string;
+    department: string;
+    salary: number;
+}
+
+const props = defineProps<{
+    employee: Readonly<Employee>;
+}>();
+</script>
+
+<template>
+    <h2>{{ props.employee.name }}</h2>
+    <p>{{ props.employee.department }}</p>
+    <p>{{ props.employee.salary }}</p>
+</template>
+```
+
+The component reads employee details. It does not directly assign new values to those properties.
+
+If the user wants to change the salary, the child should emit an event to the parent. The parent owns the employee data and performs the update.
+
+### **Important difference**
+
+`Readonly<T>` is a TypeScript restriction. It does not make the JavaScript object permanently immutable at runtime.
+
+It is also shallow.
+
+```
+interface EmployeeWithAddress {
+    id: number;
+    address: {
+        city: string;
+    };
+}
+
+const data: Readonly<EmployeeWithAddress> = {
+    id: 101,
+    address: {
+        city: "Hyderabad"
+    }
+};
+```
+
+This is invalid:
+
+```
+data.id = 102;
+```
+
+But this is allowed:
+
+```
+data.address.city = "Mumbai";
+```
+
+The nested `city` property is not automatically readonly.
+
+### **Interview question**
+
+Why should a Vue child component avoid modifying props?
+
+Answer: Vue follows one-way data flow. The parent owns the data. The child should request changes through emitted events instead of directly modifying props.
+
+## **Exercise: Display only selected employee details**
+
+Requirement:
+
+Your application has a dashboard card. It needs only the employee's ID, name, and department.
+
+It does not need the email, salary, or active status.
+
+Which utility type should you use?
+
+The correct choice is `Pick<T, K>`.
+
+### **Complete solution**
+
+```
+type EmployeeCard = Pick<
+    Employee,
+    "id" | "name" | "department"
+>;
+```
+
+Use the new type:
+
+```
+const card: EmployeeCard = {
+    id: 101,
+    name: "Rahul",
+    department: "IT"
+};
+```
+
+This is invalid:
+
+```
+const card: EmployeeCard = {
+    id: 101,
+    name: "Rahul",
+    department: "IT",
+    salary: 45000
+};
+```
+
+Why? The object literal contains a property that is not part of the selected type.
+
+### **Vue component example**
+
+```
+<script setup lang="ts">
+interface Employee {
+    id: number;
+    name: string;
+    email: string;
+    department: string;
+    salary: number;
+    isActive: boolean;
+}
+
+type EmployeeCard = Pick<
+    Employee,
+    "id" | "name" | "department"
+>;
+
+defineProps<{
+    employee: EmployeeCard;
+}>();
+</script>
+
+<template>
+    <div>
+        <h3>{{ employee.name }}</h3>
+        <p>Employee ID: {{ employee.id }}</p>
+        <p>Department: {{ employee.department }}</p>
+    </div>
+</template>
+```
+
+The component receives only the fields it needs.
+
+### **Another workplace example**
+
+A table might need only employee names and email addresses.
+
+```
+type EmployeeContact = Pick<
+    Employee,
+    "name" | "email"
+>;
+```
+
+A salary report might need employee IDs and salaries.
+
+```
+type EmployeeSalary = Pick<
+    Employee,
+    "id" | "salary"
+>;
+```
+
+### **Interview question**
+
+Can `Pick<T, K>` select a property that does not exist in `T`?
+
+Answer: No. The selected keys must belong to the original type.
+
+## **Exercise: Create an employee type without the ID**
+
+Requirement:
+
+When adding an employee, the user should enter the name, email, department, salary, and active status.
+
+The backend generates the employee ID.
+
+You need a type for the form submission that excludes `id`.
+
+Which utility type should you use?
+
+The correct choice is `Omit<T, K>`.
+
+### **Complete solution**
+
+```
+type NewEmployee = Omit<Employee, "id">;
+```
+
+Now create an employee:
+
+```
+const newEmployee: NewEmployee = {
+    name: "Ananya",
+    email: "ananya@example.com",
+    department: "Finance",
+    salary: 50000,
+    isActive: true
+};
+```
+
+Notice that you do not provide `id`.
+
+### **Practical function**
+
+```
+function createEmployee(
+    employeeData: NewEmployee
+): Employee {
+    return {
+        id: Date.now(),
+        ...employeeData
+    };
+}
+
+const createdEmployee = createEmployee({
+    name: "Ananya",
+    email: "ananya@example.com",
+    department: "Finance",
+    salary: 50000,
+    isActive: true
+});
+
+console.log(createdEmployee);
+```
+
+The function:
+
+- Accepts employee data without an ID.
+- Generates an ID.
+- Combines the ID with the submitted data.
+- Returns a complete `Employee`.
+
+### **Exclude multiple properties**
+
+Suppose your employee object also contains internal fields.
+
+```
+interface Employee {
+    id: number;
+    name: string;
+    email: string;
+    department: string;
+    salary: number;
+    isActive: boolean;
+    internalNotes: string;
+}
+```
+
+You want a public employee profile without salary or internal notes.
+
+```
+type PublicEmployee = Omit<
+    Employee,
+    "salary" | "internalNotes"
+>;
+```
+
+Result:
+
+```
+type PublicEmployee = {
+    id: number;
+    name: string;
+    email: string;
+    department: string;
+    isActive: boolean;
+};
+```
+
+Important: `Omit` changes the type. It does not remove those properties from an existing JavaScript object. If you send data to an API, explicitly construct or filter the payload.
+
+### **Interview question**
+
+You need a create type without `id` and an update type where every property is optional except `id`. How would you write them?
+
+Answer:
+
+```
+type EmployeeCreate = Omit<Employee, "id">;
+
+type EmployeeUpdate = Partial<
+    Omit<Employee, "id">
+>;
+```
+
+The update type allows partial changes but does not allow changing the ID.
+
+## **Exercise: Create a department statistics object**
+
+Requirement:
+
+Your dashboard displays the number of employees in each department.
+
+Your departments are:
+
+- IT
+- HR
+- Finance
+
+Every department must have a numeric employee count.
+
+Which utility type should you use?
+
+The correct choice is `Record<K, T>`.
+
+### **Complete solution**
+
+```
+type Department = "IT" | "HR" | "Finance";
+
+type DepartmentCounts = Record<Department, number>;
+
+const departmentCounts: DepartmentCounts = {
+    IT: 15,
+    HR: 8,
+    Finance: 6
+};
+```
+
+Here:
+
+- `Department` defines the permitted keys.
+- `number` defines the value type.
+- `Record` creates the object structure.
+
+This is invalid:
+
+```
+const departmentCounts: DepartmentCounts = {
+    IT: 15,
+    HR: 8
+};
+```
+
+Finance is missing.
+
+This is also invalid:
+
+```
+const departmentCounts: DepartmentCounts = {
+    IT: 15,
+    HR: "eight",
+    Finance: 6
+};
+```
+
+HR must have a number.
+
+### **Calculate the counts from employee data**
+
+```
+const employees: Employee[] = [
+    {
+        id: 1,
+        name: "Rahul",
+        email: "rahul@example.com",
+        department: "IT",
+        salary: 45000,
+        isActive: true
+    },
+    {
+        id: 2,
+        name: "Priya",
+        email: "priya@example.com",
+        department: "HR",
+        salary: 40000,
+        isActive: true
+    },
+    {
+        id: 3,
+        name: "Arjun",
+        email: "arjun@example.com",
+        department: "IT",
+        salary: 50000,
+        isActive: false
+    }
+];
+
+type Department = "IT" | "HR" | "Finance";
+
+const departmentCounts: Record<Department, number> = {
+    IT: 0,
+    HR: 0,
+    Finance: 0
+};
+
+employees.forEach((employee) => {
+    if (employee.department in departmentCounts) {
+        departmentCounts[
+            employee.department as Department
+        ]++;
+    }
+});
+
+console.log(departmentCounts);
+```
+
+Expected result:
+
+```
+{
+    IT: 2,
+    HR: 1,
+    Finance: 0
+}
+```
+
+The example uses a type assertion because `Employee.department` is currently a general `string`. In a stronger production model, define department as the `Department` union directly. Then the assertion is unnecessary.
+
+### **Another example: Status messages**
+
+```
+type EmployeeStatus =
+    "active" | "inactive" | "on-leave";
+
+const statusMessages: Record<EmployeeStatus, string> = {
+    active: "Currently working",
+    inactive: "Not currently working",
+    "on-leave": "On leave"
+};
+```
+
+This is useful when you want a mapping for every permitted status.
+
+### **Interview question**
+
+What is the difference between `Record<string, number>` and `Record<Department, number>`?
+
+Answer:
+
+- `Record<string, number>` allows string keys with numeric values.
+- `Record<Department, number>` restricts keys to the department union and requires every department key.
+
+## **Exercise: Remove a status from the allowed values**
+
+Requirement:
+
+Your employee status type contains three values:
+
+```
+type EmployeeStatus =
+    "active" | "inactive" | "on-leave";
+```
+
+Your employee search filter should allow only active and inactive.
+
+You need to remove `"on-leave"` from the union.
+
+Which utility type should you use?
+
+The correct choice is `Exclude<T, U>`.
+
+### **Complete solution**
+
+```
+type EditableStatus = Exclude<
+    EmployeeStatus,
+    "on-leave"
+>;
+```
+
+Result:
+
+```
+type EditableStatus = "active" | "inactive";
+```
+
+Valid:
+
+```
+const status1: EditableStatus = "active";
+const status2: EditableStatus = "inactive";
+```
+
+Invalid:
+
+```
+const status3: EditableStatus = "on-leave";
+```
+
+### **Exclude multiple values**
+
+```
+type EmployeeStatus =
+    "active" | "inactive" | "on-leave" | "resigned";
+
+type CurrentEmployees = Exclude<
+    EmployeeStatus,
+    "resigned" | "on-leave"
+>;
+```
+
+Result:
+
+```
+type CurrentEmployees = "active" | "inactive";
+```
+
+### **Important: Exclude is not for object properties**
+
+This is not how you remove an object property:
+
+```
+type EmployeeWithoutSalary = Exclude<
+    Employee,
+    "salary"
+>;
+```
+
+`Exclude` operates on union members. `Employee` is an object type, not a union of its property names.
+
+To remove a property, use:
+
+```
+type EmployeeWithoutSalary = Omit<
+    Employee,
+    "salary"
+>;
+```
+
+### **Interview question**
+
+You have `"admin" | "manager" | "employee"`. You want to remove `"admin"`. Which utility type do you use?
+
+Answer:
+
+```
+type NonAdminRole = Exclude<
+    "admin" | "manager" | "employee",
+    "admin"
+>;
+```
+
+Result: `"manager" | "employee"`.
+
+## **Exercise: Keep only specific status values**
+
+Requirement:
+
+Your application has several employee statuses:
+
+```
+type EmployeeStatus =
+    "active" | "inactive" | "on-leave" | "resigned";
+```
+
+A component displays only employees who are active or on leave.
+
+You need to keep those two values and remove the others.
+
+Which utility type should you use?
+
+The correct choice is `Extract<T, U>`.
+
+### **Complete solution**
+
+```
+type DisplayedStatus = Extract<
+    EmployeeStatus,
+    "active" | "on-leave"
+>;
+```
+
+Result:
+
+```
+type DisplayedStatus = "active" | "on-leave";
+```
+
+Valid:
+
+```
+const status1: DisplayedStatus = "active";
+const status2: DisplayedStatus = "on-leave";
+```
+
+Invalid:
+
+```
+const status3: DisplayedStatus = "resigned";
+```
+
+### **Another example**
+
+Suppose you have:
+
+```
+type Value = string | number | boolean | null;
+```
+
+You want only numbers.
+
+```
+type NumberValue = Extract<Value, number>;
+```
+
+Result:
+
+```
+type NumberValue = number;
+```
+
+You want strings and numbers:
+
+```
+type TextOrNumber = Extract<
+    Value,
+    string | number
+>;
+```
+
+Result:
+
+```
+type TextOrNumber = string | number;
+```
+
+### **Interview question**
+
+You have:
+
+```
+type Role = "admin" | "manager" | "employee";
+```
+
+You want only `"manager"` and `"employee"`.
+
+Answer:
+
+```
+type StaffRole = Extract<
+    Role,
+    "manager" | "employee"
+>;
+```
+
+## **Combining utility types in real projects**
+
+In professional TypeScript projects, you will often combine utility types rather than use only one.
+
+Let's look at common Employee Management System requirements.
+
+### **Employee creation**
+
+The backend generates the ID. The user provides all other details.
+
+```
+type EmployeeCreate = Omit<Employee, "id">;
+```
+
+### **Employee update**
+
+The user changes any number of fields, but cannot change the ID.
+
+```
+type EmployeeUpdate = Partial<
+    Omit<Employee, "id">
+>;
+```
+
+### **Employee summary**
+
+The dashboard needs only the ID, name, and department.
+
+```
+type EmployeeSummary = Pick<
+    Employee,
+    "id" | "name" | "department"
+>;
+```
+
+### **Read-only employee details**
+
+A component needs to display employee information without assigning new values to its properties.
+
+```
+type EmployeeDetails = Readonly<Employee>;
+```
+
+### **Complete employee configuration**
+
+Suppose some configuration fields are optional initially, but all must be present when the configuration is finalized.
+
+```
+interface EmployeeConfiguration {
+    department?: string;
+    currency?: string;
+    notifications?: boolean;
+}
+
+type CompleteConfiguration =
+    Required<EmployeeConfiguration>;
+```
+
+### **Department mapping**
+
+Every department needs a numeric employee count.
+
+```
+type Department =
+    "IT" | "HR" | "Finance";
+
+type DepartmentCounts =
+    Record<Department, number>;
+```
+
+### **Restrict employee statuses**
+
+```
+type EmployeeStatus =
+    "active" | "inactive" | "on-leave" | "resigned";
+
+type EditableStatus = Exclude<
+    EmployeeStatus,
+    "resigned"
+>;
+
+type CurrentEmployeeStatus = Extract<
+    EmployeeStatus,
+    "active" | "on-leave"
+>;
+```
+
+## **Important interview traps**
+
+These differences often appear in TypeScript interviews.
+
+| Requirement                               | Correct utility |
+| ----------------------------------------- | --------------- |
+| Make every property optional              | `Partial<T>`    |
+| Make every property required              | `Required<T>`   |
+| Prevent property reassignment             | `Readonly<T>`   |
+| Keep selected object properties           | `Pick<T, K>`    |
+| Remove selected object properties         | `Omit<T, K>`    |
+| Create an object from keys and value type | `Record<K, T>`  |
+| Remove union members                      | `Exclude<T, U>` |
+| Keep union members                        | `Extract<T, U>` |
+
+### **Trap:&#x20;**`Partial`**&#x20;versus&#x20;**`Required`
+
+```
+type A = Partial<Employee>;
+type B = Required<Employee>;
+```
+
+A allows incomplete objects. B requires every property.
+
+### **Trap:&#x20;**`Pick`**&#x20;versus&#x20;**`Extract`
+
+```
+type A = Pick<Employee, "name" | "email">;
+
+type B = Extract<
+    "active" | "inactive" | "resigned",
+    "active" | "inactive"
+>;
+```
+
+`Pick` selects object properties. `Extract` selects union members.
+
+### **Trap:&#x20;**`Omit`**&#x20;versus&#x20;**`Exclude`
+
+```
+type A = Omit<Employee, "salary">;
+
+type B = Exclude<
+    "active" | "inactive" | "resigned",
+    "resigned"
+>;
+```
+
+`Omit` removes an object property. `Exclude` removes a union member.
+
+### **Trap:&#x20;**`Readonly`**&#x20;versus&#x20;**`const`
+
+```
+const employee = {
+    name: "Rahul",
+    salary: 45000
+};
+
+employee.salary = 50000;
+```
+
+This is allowed. `const` prevents reassignment of the variable, not modification of its object properties.
+
+Compare:
+
+```
+const employee: Readonly<Employee> = {
+    id: 101,
+    name: "Rahul",
+    email: "rahul@example.com",
+    department: "IT",
+    salary: 45000,
+    isActive: true
+};
+
+employee.salary = 50000;
+```
+
+This is rejected by TypeScript because the property is readonly.
+
+## **How to recognize the correct utility type in coding problems**
+
+Don't memorize only the names. Identify what the problem asks you to change.
+
+**Ask yourself these questions in order.**
+
+**Does the problem ask you to make all fields optional?**
+
+Partial
+
+**Does it ask you to make all fields mandatory?**
+
+Required
+
+**Does it ask you to prevent property reassignment?**
+
+Readonly
+
+**Does it ask you to keep only certain object properties?**
+
+Pick
+
+**Does it ask you to remove certain object properties?**
+
+Omit
+
+**Does it ask you to create an object with specified keys and value types?**
+
+Record
+
+**Does it ask you to remove values from a union?**
+
+Exclude
+
+**Does it ask you to keep certain values from a union?**
+
+Extract
+
+## **Day 28: Final coding assessment**
+
+**Question 1. An employee update API accepts only the properties the user changes. The ID must not be changed.**
+
+Partial\<Employee>
+
+Omit\<Employee, 'id'>
+
+Partial\<Omit\<Employee, 'id'>>
+
+Readonly\<Employee>
+
+**Question 2. A dashboard card displays only employee name and salary.**
+
+Omit\<Employee, 'id'>
+
+Pick\<Employee, 'name' | 'salary'>
+
+Extract\<Employee, 'name' | 'salary'>
+
+Record\<Employee, string>
+
+**Question 3. An employee registration form has optional fields, but the final submission requires every field.**
+
+Partial\<EmployeeForm>
+
+Readonly\<EmployeeForm>
+
+Required\<EmployeeForm>
+
+Exclude\<EmployeeForm, 'department'>
+
+**Question 4. A department configuration must contain IT, HR, and Finance keys, each with a number.**
+
+Record\<Department, number>
+
+Pick\<Department, number>
+
+Partial\<Department>
+
+Extract\<Department, number>
+
+**Question 5. Remove 'resigned' from the union 'active' | 'inactive' | 'resigned'.**
+
+Extract
+
+Omit
+
+Pick
+
+Exclude
+
+**Question 6. Keep only 'active' and 'inactive' from a status union.**
+
+Required
+
+Extract
+
+Readonly
+
+Record
+
+**Question 7. A function receives employee data but must not reassign its top-level properties.**
+
+Partial\<Employee>
+
+Readonly\<Employee>
+
+Omit\<Employee, 'id'>
+
+Record\<string, Employee>
+
+# **Complete answers and explanations**
+
+## **Answer 1: Employee update API**
+
+Question: An employee update API accepts only the properties the user changes. The ID must not be changed.
+
+Correct answer: C
+
+```
+type EmployeeUpdate = Partial<
+    Omit<Employee, "id">
+>;
+```
+
+Explanation:
+
+- `Omit<Employee, "id">` removes the ID property.
+- `Partial<...>` makes all remaining properties optional.
+
+Usage:
+
+```
+const update1: EmployeeUpdate = {
+    salary: 55000
+};
+
+const update2: EmployeeUpdate = {
+    name: "Rahul Kumar",
+    department: "Finance"
+};
+```
+
+Both are valid.
+
+Invalid:
+
+```
+const update3: EmployeeUpdate = {
+    id: 102
+};
+```
+
+The ID is not allowed.
+
+Interview point: This combination is useful for PATCH API requests, where the client sends only the fields being changed.
+
+## **Answer 2: Dashboard employee card**
+
+Question: A dashboard card displays only employee name and salary.
+
+Correct answer: B
+
+```
+type EmployeeCard = Pick<
+    Employee,
+    "name" | "salary"
+>;
+```
+
+Explanation:
+
+`Pick` selects only the requested properties from an existing type.
+
+Usage:
+
+```
+const card: EmployeeCard = {
+    name: "Priya",
+    salary: 50000
+};
+```
+
+You don't need to provide ID, email, department, or active status.
+
+Interview point: Use `Pick` when a component needs only a subset of an existing object's properties.
+
+## **Answer 3: Mandatory employee form fields**
+
+Question: An employee registration form has optional fields, but the final submission requires every field.
+
+Correct answer: C
+
+```
+interface EmployeeForm {
+    name: string;
+    email: string;
+    department?: string;
+    salary?: number;
+}
+
+type CompleteEmployeeForm = Required<EmployeeForm>;
+```
+
+Equivalent result:
+
+```
+type CompleteEmployeeForm = {
+    name: string;
+    email: string;
+    department: string;
+    salary: number;
+};
+```
+
+Valid:
+
+```
+const form: CompleteEmployeeForm = {
+    name: "Ananya",
+    email: "ananya@example.com",
+    department: "IT",
+    salary: 45000
+};
+```
+
+Invalid:
+
+```
+const form: CompleteEmployeeForm = {
+    name: "Ananya",
+    email: "ananya@example.com"
+};
+```
+
+The department and salary are missing.
+
+Interview point: `Required<T>` changes optional properties into mandatory properties. It does not automatically fill missing values.
+
+## **Answer 4: Department configuration**
+
+Question: A department configuration must contain IT, HR, and Finance keys, each with a number.
+
+Correct answer: A
+
+```
+type Department = "IT" | "HR" | "Finance";
+
+type DepartmentCounts = Record<Department, number>;
+```
+
+Usage:
+
+```
+const counts: DepartmentCounts = {
+    IT: 15,
+    HR: 8,
+    Finance: 6
+};
+```
+
+Invalid:
+
+```
+const counts: DepartmentCounts = {
+    IT: 15,
+    HR: 8
+};
+```
+
+Finance is missing.
+
+Explanation:
+
+`Record<K, T>` creates an object type.
+
+- `K` represents the allowed keys.
+- `T` represents the value type.
+
+Interview point: `Record` is useful for lookup objects, status mappings, and dashboard statistics.
+
+## **Answer 5: Remove resigned status**
+
+Question: Remove `"resigned"` from the union `"active" | "inactive" | "resigned"`.
+
+Correct answer: D
+
+```
+type EmployeeStatus =
+    "active" | "inactive" | "resigned";
+
+type CurrentStatus = Exclude<
+    EmployeeStatus,
+    "resigned"
+>;
+```
+
+Result:
+
+```
+type CurrentStatus = "active" | "inactive";
+```
+
+Valid:
+
+```
+const status1: CurrentStatus = "active";
+const status2: CurrentStatus = "inactive";
+```
+
+Invalid:
+
+```
+const status3: CurrentStatus = "resigned";
+```
+
+Explanation:
+
+`Exclude<T, U>` removes matching members from a union.
+
+Interview point: Use `Exclude` when you want to eliminate particular values from an existing union type.
+
+## **Answer 6: Keep active and inactive statuses**
+
+Question: Keep only `"active"` and `"inactive"` from a status union.
+
+Correct answer: B
+
+```
+type EmployeeStatus =
+    "active" | "inactive" | "on-leave" | "resigned";
+
+type CurrentStatus = Extract<
+    EmployeeStatus,
+    "active" | "inactive"
+>;
+```
+
+Result:
+
+```
+type CurrentStatus = "active" | "inactive";
+```
+
+Valid:
+
+```
+const status1: CurrentStatus = "active";
+const status2: CurrentStatus = "inactive";
+```
+
+Invalid:
+
+```
+const status3: CurrentStatus = "on-leave";
+```
+
+Explanation:
+
+`Extract<T, U>` keeps matching members from a union.
+
+Interview point: `Extract` is the opposite of `Exclude`.
+
+## **Answer 7: Prevent property reassignment**
+
+Question: A function receives employee data but must not reassign its top-level properties.
+
+Correct answer: B
+
+```
+function displayEmployee(
+    employee: Readonly<Employee>
+): void {
+    console.log(employee.name);
+    console.log(employee.salary);
+}
+```
+
+Allowed:
+
+```
+displayEmployee(employee);
+```
+
+Not allowed:
+
+```
+function updateSalary(
+    employee: Readonly<Employee>
+): void {
+    employee.salary = 60000;
+}
+```
+
+TypeScript reports an error because `salary` is readonly.
+
+Explanation:
+
+`Readonly<Employee>` prevents property reassignment through that type.
+
+It does not recursively protect nested objects, and it does not freeze the object at runtime.
+
+Interview point: `const` and `Readonly<T>` are different. `const` prevents reassignment of a variable. `Readonly<T>` prevents reassignment of its properties through the readonly type.
+
+## **Final answer key**
+
+| Question | Answer | Utility type       |
+| -------- | ------ | ------------------ |
+| 1        | C      | `Partial` + `Omit` |
+| 2        | B      | `Pick`             |
+| 3        | C      | `Required`         |
+| 4        | A      | `Record`           |
+| 5        | D      | `Exclude`          |
+| 6        | B      | `Extract`          |
+| 7        | B      | `Readonly`         |
+
+## **Additional coding practice with solutions**
+
+These are important variations you should also know.
+
+### **Create an employee without ID**
+
+```
+type EmployeeCreate = Omit<Employee, "id">;
+```
+
+### **Update an employee without changing ID**
+
+```
+type EmployeeUpdate = Partial<
+    Omit<Employee, "id">
+>;
+```
+
+### **Create a read-only employee summary**
+
+```
+type EmployeeSummary = Readonly<
+    Pick<Employee, "id" | "name" | "department">
+>;
+```
+
+### **Make an employee form fully mandatory**
+
+```
+type CompleteEmployee = Required<Employee>;
+```
+
+### **Create department salary mappings**
+
+```
+type DepartmentSalary = Record<
+    "IT" | "HR" | "Finance",
+    number
+>;
+
+const salaries: DepartmentSalary = {
+    IT: 60000,
+    HR: 40000,
+    Finance: 50000
+};
+```
+
+### **Exclude inactive employees from a status union**
+
+```
+type Status =
+    "active" | "inactive" | "on-leave";
+
+type AllowedStatus = Exclude<Status, "inactive">;
+```
+
+Result: `"active" | "on-leave"`.
+
+### **Extract only numeric types**
+
+```
+type Data = string | number | boolean | null;
+
+type NumericData = Extract<Data, number>;
+```
+
+Result: `number`.
+
+One important distinction:
+
+- `Pick` and `Omit` work with object properties.
+- `Extract` and `Exclude` work with union members.
+
+This distinction is especially useful in TypeScript coding interviews.
